@@ -1,0 +1,36 @@
+import express from 'express';
+import path from 'node:path';
+import { createServer as createViteServer } from 'vite';
+import { serverConfig } from './server/config';
+import { getDb } from './server/db/database';
+import { createApiApp } from './server/app';
+
+async function startServer() {
+  // Initialize SQLite relational database & seed demo records
+  getDb();
+
+  const app = createApiApp();
+
+  if (serverConfig.nodeEnv !== 'production') {
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distPath = path.resolve(process.cwd(), 'dist');
+    app.use(express.static(distPath));
+    app.get('*', (_req, res) => {
+      res.sendFile(path.join(distPath, 'index.html'));
+    });
+  }
+
+  app.listen(serverConfig.port, '0.0.0.0', () => {
+    console.log(`Smart Zakat server listening on http://0.0.0.0:${serverConfig.port}`);
+  });
+}
+
+startServer().catch((err) => {
+  console.error('Failed to start Smart Zakat server:', err);
+  process.exit(1);
+});

@@ -1,0 +1,6 @@
+{
+  "name": "Smart Zakat",
+  "description": "Calculate Zakat with confidence, fund hospital-verified patient bills and scholar-approved recipients, manage Ramadan plans and Auto-Pay, and receive transparent proof of payment.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

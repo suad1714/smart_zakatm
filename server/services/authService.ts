@@ -1,0 +1,301 @@
+import crypto from 'node:crypto';
+import bcrypt from 'bcryptjs';
+import { serverConfig } from '../config';
+import { getDb } from '../db/database';
+import { User, UserRole } from '../../src/domain/types';
+import { logAuditEvent } from './auditService';
+
+function mapUserRow(row: Record<string, unknown>): User {
+  return {
+    id: Number(row.id),
+    name: String(row.name),
+    email: String(row.email),
+    phone: row.phone ? String(row.phone) : null,
+    role: String(row.role) as UserRole,
+    status: String(row.status) as 'active' | 'locked',
+    preferredLanguage: String(row.preferred_language) as 'en' | 'bn',
+    createdAt: String(row.created_at),
+  };
+}
+
+export class AuthError extends Error {
+  constructor(
+    public code: string,
+    message: string,
+    public statusCode = 400,
+  ) {
+    super(message);
+  }
+}
+
+export function registerDonorAccount(input: {
+  name: string;
+  email: string;
+  phone?: string | null;
+  password: string;
+  preferredLanguage?: 'en' | 'bn';
+}): User {
+  const db = getDb();
+  const cleanName = input.name.trim();
+  const cleanEmail = input.email.trim().toLowerCase();
+  const cleanPhone = input.phone?.trim() ? input.phone.trim() : null;
+
+  if (cleanName.length < 2) {
+    throw new AuthError('INVALID_INPUT', 'Please enter your full name.');
+  }
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+    throw new AuthError('INVALID_EMAIL', 'Please enter a valid email address.');
+  }
+  if (input.password.length < 8) {
+    throw new AuthError('WEAK_PASSWORD', 'Password must be at least 8 characters long.');
+  }
+
+  // BR-2: Email and phone shall each be unique
+  const existingEmail = db.prepare('SELECT id FROM users WHERE LOWER(email) = ?').get(cleanEmail);
+  if (existingEmail) {
+    throw new AuthError('DUPLICATE_EMAIL', 'An account with this email already exists.', 409);
+  }
+  if (cleanPhone) {
+    const existingPhone = db.prepare('SELECT id FROM users WHERE phone = ?').get(cleanPhone);
+    if (existingPhone) {
+      throw new AuthError('DUPLICATE_PHONE', 'An account with this phone number already exists.', 409);
+    }
+  }
+
+  const passwordHash = bcrypt.hashSync(input.password, 10);
+  const now = new Date().toISOString();
+  const lang = input.preferredLanguage === 'bn' ? 'bn' : 'en';
+
+  const result = db
+    .prepare(
+      `INSERT INTO users (name, email, phone, password_hash, role, status, preferred_language, created_at)
+       VALUES (?, ?, ?, ?, 'donor', 'active', ?, ?)`,
+    )
+    .run(cleanName, cleanEmail, cleanPhone, passwordHash, lang, now);
+
+  const userRow = db
+    .prepare('SELECT * FROM users WHERE id = ?')
+    .get(Number(result.lastInsertRowid)) as Record<string, unknown>;
+
+  logAuditEvent({
+    actorUserId: Number(result.lastInsertRowid),
+    action: 'USER_REGISTERED',
+    entityType: 'user',
+    entityId: Number(result.lastInsertRowid),
+  });
+
+  return mapUserRow(userRow);
+}
+
+export function authenticateWithPassword(identifier: string, password: string): User {
+  const db = getDb();
+  const cleanId = identifier.trim();
+  if (!cleanId || !password) {
+    throw new AuthError('INVALID_CREDENTIALS', 'Please enter both email/phone and password.', 400);
+  }
+
+  const row = db
+    .prepare('SELECT * FROM users WHERE LOWER(email) = LOWER(?) OR phone = ?')
+    .get(cleanId, cleanId) as Record<string, unknown> | undefined;
+
+  if (!row) {
+    throw new AuthError('INVALID_CREDENTIALS', 'Invalid email/phone or password.', 401);
+  }
+
+  const now = new Date();
+  if (row.locked_until && new Date(String(row.locked_until)).getTime() > now.getTime()) {
+    const minutesLeft = Math.ceil(
+      (new Date(String(row.locked_until)).getTime() - now.getTime()) / 60000,
+    );
+    throw new AuthError(
+      'ACCOUNT_LOCKED',
+      `Account sign-in is temporarily locked due to failed attempts. Try again in ${minutesLeft} minute(s).`,
+      423,
+    );
+  }
+
+  const valid = bcrypt.compareSync(password, String(row.password_hash));
+  if (!valid) {
+    const attempts = Number(row.failed_login_attempts || 0) + 1;
+    if (attempts >= serverConfig.maxFailedLogins) {
+      // BR-1: lock sign-in for 15 minutes after 5 consecutive failures
+      const lockedUntil = new Date(now.getTime() + serverConfig.lockoutDurationMs).toISOString();
+      db.prepare(
+        `UPDATE users SET failed_login_attempts = ?, locked_until = ?, status = 'locked' WHERE id = ?`,
+      ).run(attempts, lockedUntil, row.id);
+
+      logAuditEvent({
+        actorUserId: Number(row.id),
+        action: 'ACCOUNT_LOCKED_BR1',
+        entityType: 'user',
+        entityId: Number(row.id),
+        details: { attempts },
+      });
+
+      throw new AuthError(
+        'ACCOUNT_LOCKED',
+        'Account sign-in locked for 15 minutes after five consecutive failed attempts.',
+        423,
+      );
+    }
+
+    db.prepare('UPDATE users SET failed_login_attempts = ? WHERE id = ?').run(attempts, row.id);
+    throw new AuthError('INVALID_CREDENTIALS', 'Invalid email/phone or password.', 401);
+  }
+
+  db.prepare(
+    `UPDATE users SET failed_login_attempts = 0, locked_until = NULL, status = 'active' WHERE id = ?`,
+  ).run(row.id);
+
+  return mapUserRow(row);
+}
+
+export function issueOtpCode(contact: string, purpose: 'login' | 'reset'): {
+  expiresAt: string;
+  sandboxOtpPreview: string;
+} {
+  const db = getDb();
+  const cleanContact = contact.trim();
+  if (!cleanContact || cleanContact.length < 5) {
+    throw new AuthError('INVALID_CONTACT', 'Please provide a valid phone number or email.');
+  }
+
+  const code = String(crypto.randomInt(100000, 999999));
+  const codeHash = crypto.createHash('sha256').update(code).digest('hex');
+  const now = new Date();
+  const expiresAt = new Date(now.getTime() + serverConfig.otpTtlMs).toISOString();
+
+  db.prepare(
+    `INSERT INTO otp_codes (contact, code_hash, purpose, expires_at, used, created_at)
+     VALUES (?, ?, ?, ?, 0, ?)`,
+  ).run(cleanContact, codeHash, purpose, expiresAt, now.toISOString());
+
+  return {
+    expiresAt,
+    // SMS Gateway is simulated in sandbox mode (SRS Appendix D TBD).
+    sandboxOtpPreview: code,
+  };
+}
+
+export function verifyOtpLogin(phoneOrEmail: string, code: string): User {
+  const db = getDb();
+  const cleanContact = phoneOrEmail.trim();
+  const codeHash = crypto.createHash('sha256').update(code.trim()).digest('hex');
+  const nowIso = new Date().toISOString();
+
+  const otpRow = db
+    .prepare(
+      `SELECT * FROM otp_codes
+       WHERE contact = ? AND code_hash = ? AND purpose = 'login' AND used = 0 AND expires_at > ?
+       ORDER BY id DESC LIMIT 1`,
+    )
+    .get(cleanContact, codeHash, nowIso) as Record<string, unknown> | undefined;
+
+  if (!otpRow) {
+    throw new AuthError('INVALID_OTP', 'Invalid or expired verification code.', 401);
+  }
+
+  db.prepare('UPDATE otp_codes SET used = 1 WHERE id = ?').run(otpRow.id);
+
+  const existing = db
+    .prepare('SELECT * FROM users WHERE phone = ? OR LOWER(email) = LOWER(?)')
+    .get(cleanContact, cleanContact) as Record<string, unknown> | undefined;
+
+  if (existing) {
+    return mapUserRow(existing);
+  }
+
+  // Create new donor profile cleanly for first-time verified phone OTP user
+  const randomPasswordHash = bcrypt.hashSync(crypto.randomBytes(16).toString('hex'), 10);
+  const generatedEmail = `donor_${crypto.randomBytes(4).toString('hex')}@phone.smartzakat.local`;
+  const res = db
+    .prepare(
+      `INSERT INTO users (name, email, phone, password_hash, role, status, preferred_language, created_at)
+       VALUES (?, ?, ?, ?, 'donor', 'active', 'en', ?)`,
+    )
+    .run('Smart Zakat Donor', generatedEmail, cleanContact, randomPasswordHash, nowIso);
+
+  const created = db
+    .prepare('SELECT * FROM users WHERE id = ?')
+    .get(Number(res.lastInsertRowid)) as Record<string, unknown>;
+  return mapUserRow(created);
+}
+
+export function resetPasswordWithOtp(contact: string, code: string, newPassword: string): void {
+  const db = getDb();
+  if (newPassword.length < 8) {
+    throw new AuthError('WEAK_PASSWORD', 'New password must be at least 8 characters long.');
+  }
+  const cleanContact = contact.trim();
+  const codeHash = crypto.createHash('sha256').update(code.trim()).digest('hex');
+  const nowIso = new Date().toISOString();
+
+  const otpRow = db
+    .prepare(
+      `SELECT * FROM otp_codes
+       WHERE contact = ? AND code_hash = ? AND purpose = 'reset' AND used = 0 AND expires_at > ?
+       ORDER BY id DESC LIMIT 1`,
+    )
+    .get(cleanContact, codeHash, nowIso) as Record<string, unknown> | undefined;
+
+  if (!otpRow) {
+    throw new AuthError('INVALID_OTP', 'Invalid or expired recovery code.', 401);
+  }
+
+  const user = db
+    .prepare('SELECT id FROM users WHERE LOWER(email) = LOWER(?) OR phone = ?')
+    .get(cleanContact, cleanContact) as { id: number } | undefined;
+
+  if (!user) {
+    throw new AuthError('NOT_FOUND', 'No account found for this contact.', 404);
+  }
+
+  const hash = bcrypt.hashSync(newPassword, 10);
+  db.prepare('UPDATE otp_codes SET used = 1 WHERE id = ?').run(otpRow.id);
+  db.prepare(
+    `UPDATE users SET password_hash = ?, failed_login_attempts = 0, locked_until = NULL, status = 'active' WHERE id = ?`,
+  ).run(hash, user.id);
+
+  logAuditEvent({
+    actorUserId: user.id,
+    action: 'PASSWORD_RESET',
+    entityType: 'user',
+    entityId: user.id,
+  });
+}
+
+export function updateUserProfile(
+  userId: number,
+  input: { name: string; phone?: string | null },
+): User {
+  const db = getDb();
+  const cleanName = input.name.trim();
+  const cleanPhone = input.phone?.trim() ? input.phone.trim() : null;
+
+  if (cleanName.length < 2) {
+    throw new AuthError('INVALID_INPUT', 'Full name must be at least 2 characters.');
+  }
+  if (cleanPhone) {
+    const existingPhone = db
+      .prepare('SELECT id FROM users WHERE phone = ? AND id != ?')
+      .get(cleanPhone, userId);
+    if (existingPhone) {
+      throw new AuthError('DUPLICATE_PHONE', 'An account with this phone number already exists.', 409);
+    }
+  }
+
+  db.prepare('UPDATE users SET name = ?, phone = ? WHERE id = ?').run(cleanName, cleanPhone, userId);
+  const updated = db.prepare('SELECT * FROM users WHERE id = ?').get(userId) as Record<string, unknown> | undefined;
+  if (!updated) {
+    throw new AuthError('NOT_FOUND', 'User account not found.', 404);
+  }
+
+  logAuditEvent({
+    actorUserId: userId,
+    action: 'PROFILE_UPDATED',
+    entityType: 'user',
+    entityId: userId,
+  });
+
+  return mapUserRow(updated);
+}

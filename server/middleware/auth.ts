@@ -1,0 +1,167 @@
+import crypto from 'node:crypto';
+import { NextFunction, Request, Response } from 'express';
+import { serverConfig } from '../config';
+import { getDb } from '../db/database';
+import { User, UserRole } from '../../src/domain/types';
+
+export interface AuthenticatedRequest extends Request {
+  user?: User;
+  sessionToken?: string;
+}
+
+const COOKIE_NAME = 'sz_session';
+
+function parseCookies(cookieHeader: string | undefined): Record<string, string> {
+  if (!cookieHeader) return {};
+  const result: Record<string, string> = {};
+  for (const part of cookieHeader.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx === -1) continue;
+    const key = part.slice(0, idx).trim();
+    const val = decodeURIComponent(part.slice(idx + 1).trim());
+    result[key] = val;
+  }
+  return result;
+}
+
+export function createSession(userId: number): string {
+  const db = getDb();
+  const token = crypto.randomBytes(32).toString('hex');
+  const now = new Date();
+  const expiresAt = new Date(now.getTime() + serverConfig.sessionInactivityMs).toISOString();
+  const nowIso = now.toISOString();
+
+  db.prepare(
+    `INSERT INTO sessions (token, user_id, expires_at, last_active_at, created_at)
+     VALUES (?, ?, ?, ?, ?)`,
+  ).run(token, userId, expiresAt, nowIso, nowIso);
+
+  return token;
+}
+
+export function destroySession(token: string): void {
+  const db = getDb();
+  db.prepare('DELETE FROM sessions WHERE token = ?').run(token);
+}
+
+function isHttpsRequest(req: Request): boolean {
+  const proto = req.headers['x-forwarded-proto'];
+  return req.secure || proto === 'https' || serverConfig.nodeEnv === 'production';
+}
+
+export function setSessionCookie(req: Request, res: Response, token: string): void {
+  const https = isHttpsRequest(req);
+  res.cookie(COOKIE_NAME, token, {
+    httpOnly: true,
+    sameSite: https ? 'none' : 'lax',
+    secure: https,
+    maxAge: serverConfig.sessionInactivityMs,
+    path: '/',
+  });
+}
+
+export function clearSessionCookie(req: Request, res: Response): void {
+  const https = isHttpsRequest(req);
+  res.clearCookie(COOKIE_NAME, {
+    httpOnly: true,
+    sameSite: https ? 'none' : 'lax',
+    secure: https,
+    path: '/',
+  });
+}
+
+export function attachSessionUser(req: AuthenticatedRequest, res: Response, next: NextFunction): void {
+  const authHeader = req.headers.authorization;
+  const bearerToken =
+    typeof authHeader === 'string' && authHeader.startsWith('Bearer ')
+      ? authHeader.slice(7).trim()
+      : '';
+  const cookies = parseCookies(req.headers.cookie);
+  const cookieToken = cookies[COOKIE_NAME] || '';
+  const token = bearerToken || cookieToken;
+  if (!token) {
+    next();
+    return;
+  }
+
+  const db = getDb();
+  const row = db
+    .prepare(
+      `SELECT s.token, s.expires_at, u.id, u.name, u.email, u.phone, u.role, u.status, u.preferred_language, u.created_at
+       FROM sessions s
+       JOIN users u ON u.id = s.user_id
+       WHERE s.token = ?`,
+    )
+    .get(token) as Record<string, unknown> | undefined;
+
+  if (!row) {
+    if (cookieToken) clearSessionCookie(req, res);
+    next();
+    return;
+  }
+
+  const now = new Date();
+  if (new Date(String(row.expires_at)).getTime() <= now.getTime()) {
+    destroySession(token);
+    if (cookieToken) clearSessionCookie(req, res);
+    next();
+    return;
+  }
+
+  // Sliding 30-minute inactivity expiration (SRS 6.3)
+  const newExpires = new Date(now.getTime() + serverConfig.sessionInactivityMs).toISOString();
+  db.prepare('UPDATE sessions SET last_active_at = ?, expires_at = ? WHERE token = ?').run(
+    now.toISOString(),
+    newExpires,
+    token,
+  );
+  setSessionCookie(req, res, token);
+
+  req.sessionToken = token;
+  req.user = {
+    id: Number(row.id),
+    name: String(row.name),
+    email: String(row.email),
+    phone: row.phone ? String(row.phone) : null,
+    role: String(row.role) as UserRole,
+    status: String(row.status) as 'active' | 'locked',
+    preferredLanguage: String(row.preferred_language) as 'en' | 'bn',
+    createdAt: String(row.created_at),
+  };
+
+  next();
+}
+
+export function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunction): void {
+  if (!req.user) {
+    res.status(401).json({
+      error: {
+        code: 'UNAUTHORIZED',
+        message: 'Authentication required. Please sign in to continue.',
+      },
+    });
+    return;
+  }
+  next();
+}
+
+export function requireRole(...allowedRoles: UserRole[]) {
+  return (req: AuthenticatedRequest, res: Response, next: NextFunction): void => {
+    if (!req.user) {
+      res.status(401).json({
+        error: { code: 'UNAUTHORIZED', message: 'Authentication required.' },
+      });
+      return;
+    }
+    if (!allowedRoles.includes(req.user.role)) {
+      res.status(403).json({
+        error: {
+          code: 'FORBIDDEN',
+          message: 'You do not have permission to access this resource.',
+        },
+      });
+      return;
+    }
+    next();
+  };
+}
