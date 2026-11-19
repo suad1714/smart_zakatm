@@ -13,6 +13,8 @@ import { HistoryAutoPayPage } from './pages/HistoryAutoPayPage';
 import { RamadanPlannerPage } from './pages/RamadanPlannerPage';
 import { AssistantPage } from './pages/AssistantPage';
 import { AdminOverviewPage } from './pages/AdminOverviewPage';
+import { VolunteersPage } from './pages/VolunteersPage';
+import { BloodDonationPage } from './pages/BloodDonationPage';
 
 function AppRouter() {
   const { currentPath } = useApp();
@@ -37,6 +39,12 @@ function AppRouter() {
   }
   if (currentPath === '/cases') {
     return <PatientCasesPage />;
+  }
+  if (currentPath === '/volunteers' || currentPath.startsWith('/volunteers/')) {
+    return <VolunteersPage />;
+  }
+  if (currentPath === '/blood' || currentPath.startsWith('/blood/')) {
+    return <BloodDonationPage />;
   }
   if (currentPath === '/pay') {
     return <DistributePayPage />;

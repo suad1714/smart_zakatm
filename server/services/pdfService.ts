@@ -57,37 +57,44 @@ function renderPdfBuffer(
 }
 
 function drawBrandLogo(doc: PDFKit.PDFDocument, x: number, y: number, size = 42): void {
-  // Rounded forest-green badge matching website header icon
+  // Warm cream badge matching the Manobshetu (মানবসেতু) brand emblem
   doc.save();
-  doc.roundedRect(x, y, size, size, 8).fill(BRAND.forest);
+  doc.roundedRect(x, y, size, size, 9).fillAndStroke('#F4EBDD', '#E0D3BC');
 
-  // Crisp balance scale vector mark in warm paper white
-  const cx = x + size / 2;
-  const topY = y + size * 0.24;
-  const beamY = y + size * 0.34;
-  const panY = y + size * 0.58;
-  const baseY = y + size * 0.76;
-  const span = size * 0.28;
-  const panW = size * 0.1;
+  const s = size / 100;
+  const px = (vx: number) => x + vx * s;
+  const py = (vy: number) => y + vy * s;
 
-  doc.strokeColor(BRAND.paper).lineWidth(1.6).lineCap('round').lineJoin('round');
+  // Halo arcs
+  doc.strokeColor('#9CB7A5').lineWidth(3.2 * s).lineCap('round');
+  doc.moveTo(px(36), py(50)).bezierCurveTo(px(34), py(26), px(58), py(18), px(72), py(31)).stroke();
+  doc.strokeColor('#D8C7A6').lineWidth(2.6 * s).lineCap('round');
+  doc.moveTo(px(47), py(30)).bezierCurveTo(px(62), py(26), px(73), py(38), px(70), py(54)).stroke();
 
-  // Vertical pillar & base
-  doc.moveTo(cx, topY).lineTo(cx, baseY).stroke();
-  doc.moveTo(cx - size * 0.18, baseY).lineTo(cx + size * 0.18, baseY).stroke();
+  // Bridge arches
+  doc.strokeColor('#274837').lineWidth(4.8 * s).lineCap('round');
+  doc.moveTo(px(19), py(82)).bezierCurveTo(px(31), py(58), px(46), py(51), px(58), py(51)).stroke();
+  doc.strokeColor('#6B8575').lineWidth(3.8 * s).lineCap('round');
+  doc.moveTo(px(29), py(82)).bezierCurveTo(px(38), py(64), px(48), py(58), px(57), py(58)).stroke();
 
-  // Horizontal beam
-  doc.moveTo(cx - span, beamY).lineTo(cx + span, beamY).stroke();
+  // Right piers
+  doc.strokeColor('#274837').lineWidth(4.2 * s);
+  doc.moveTo(px(67), py(69)).lineTo(px(76), py(82)).stroke();
+  doc.strokeColor('#6B8575').lineWidth(3.6 * s);
+  doc.moveTo(px(73), py(65)).lineTo(px(84), py(82)).stroke();
 
-  // Left pan
-  doc.moveTo(cx - span, beamY).lineTo(cx - span - panW, panY).stroke();
-  doc.moveTo(cx - span, beamY).lineTo(cx - span + panW, panY).stroke();
-  doc.moveTo(cx - span - panW, panY).lineTo(cx - span + panW, panY).stroke();
+  // Three stylized arching figures
+  doc.circle(px(29), py(40), 4.6 * s).fill('#274837');
+  doc.strokeColor('#274837').lineWidth(4 * s).lineCap('round');
+  doc.moveTo(px(16), py(38)).bezierCurveTo(px(22), py(45), px(27), py(49), px(31), py(56)).stroke();
 
-  // Right pan
-  doc.moveTo(cx + span, beamY).lineTo(cx + span - panW, panY).stroke();
-  doc.moveTo(cx + span, beamY).lineTo(cx + span + panW, panY).stroke();
-  doc.moveTo(cx + span - panW, panY).lineTo(cx + span + panW, panY).stroke();
+  doc.circle(px(55), py(36), 4.8 * s).fill('#274837');
+  doc.strokeColor('#274837').lineWidth(4.4 * s).lineCap('round');
+  doc.moveTo(px(44), py(37)).bezierCurveTo(px(62), py(46), px(67), py(66), px(48), py(75)).stroke();
+
+  doc.circle(px(71), py(39), 4.6 * s).fill('#6B8575');
+  doc.strokeColor('#6B8575').lineWidth(4.2 * s).lineCap('round');
+  doc.moveTo(px(84), py(36)).bezierCurveTo(px(75), py(50), px(72), py(72), px(49), py(76)).stroke();
 
   doc.restore();
 }
@@ -110,12 +117,12 @@ function drawHeaderBand(
     .font(fonts.bold)
     .fontSize(17.5)
     .fillColor(BRAND.forestDark)
-    .text('Smart Zakat', MARGIN + 54, 26, { lineBreak: false });
+    .text('Manobshetu', MARGIN + 54, 26, { lineBreak: false });
   doc
     .font(fonts.regular)
     .fontSize(9)
     .fillColor(BRAND.muted)
-    .text('Transparent Zakat & Medical Relief Stewardship', MARGIN + 54, 49, { lineBreak: false });
+    .text('Humanitarian Support, Zakat & Medical Relief', MARGIN + 54, 49, { lineBreak: false });
   doc
     .font(fonts.regular)
     .fontSize(8.2)
@@ -219,12 +226,12 @@ function drawFooter(
 
   const rightFooter = verificationToken
     ? `Token: ${verificationToken}  ·  Amounts in BDT`
-    : 'Smart Zakat  ·  Amounts recorded in BDT';
+    : 'Manobshetu  ·  Amounts recorded in BDT';
   doc
     .font(fonts.regular)
     .fontSize(7.8)
     .fillColor(BRAND.muted)
-    .text('Smart Zakat — Official Proof of Payment', MARGIN, footerY + 21, { lineBreak: false });
+    .text('Manobshetu — Official Proof of Payment', MARGIN, footerY + 21, { lineBreak: false });
   doc
     .font(fonts.regular)
     .fontSize(7.8)
@@ -325,7 +332,7 @@ export async function generateReceiptPdf(
       'Payment Method:',
       `${methodLabel} (${providerRefLabel})`,
     );
-    drawReceiptField(doc, fonts, rightX, cardY + 120, colWRight, 'Authorized Office:', 'Smart Zakat Verification');
+    drawReceiptField(doc, fonts, rightX, cardY + 120, colWRight, 'Authorized Office:', 'Manobshetu Verification');
 
     // Bottom Eligibility / Classification Callout Strip inside card
     const noteText =

@@ -2,7 +2,8 @@
 
 @layer base {
   :root {
-    --font-sans: 'Plus Jakarta Sans', 'Noto Sans Bengali', system-ui, -apple-system, sans-serif;
+    --font-display: 'Fraunces', 'Hind Siliguri', Georgia, serif;
+    --font-sans: 'DM Sans', 'Hind Siliguri', system-ui, -apple-system, sans-serif;
     --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
   }
 
@@ -18,9 +19,20 @@
     color: #1D2B24;
   }
 
-  h1, h2, h3 {
+  h1, h2 {
+    font-family: var(--font-display);
+    font-variation-settings: 'SOFT' 20, 'WONK' 0;
     text-wrap: balance;
   }
+
+  h3 {
+    text-wrap: balance;
+  }
+}
+
+.font-display {
+  font-family: var(--font-display);
+  font-variation-settings: 'SOFT' 20, 'WONK' 0;
 }
 
 .tabular-nums {

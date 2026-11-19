@@ -1032,6 +1032,10 @@ export function handleStaticApiRequest<T>(
         partnerHospitals: store.recipients.filter((r) => r.type === 'hospital' && r.isActive).length,
         verifiedCasesCount: store.cases.filter((c) => c.verificationStatus === 'verified').length,
         totalVerifiedTransactions: succeeded.length,
+        approvedVolunteers: 3,
+        openOpportunities: 4,
+        verifiedBloodDonors: 4,
+        activeBloodRequests: 3,
         refreshedAt: new Date().toISOString(),
       },
     } as T;

@@ -8,6 +8,9 @@ import plannerRoutes from './routes/v1/planner';
 import assistantRoutes from './routes/v1/assistant';
 import adminRoutes from './routes/v1/admin';
 import webhookRoutes from './routes/v1/webhooks';
+import volunteerRoutes from './routes/v1/volunteers';
+import bloodRoutes from './routes/v1/blood';
+import notificationRoutes from './routes/v1/notifications';
 
 export function createApiApp() {
   const app = express();
@@ -35,6 +38,9 @@ export function createApiApp() {
   app.use('/api/v1/assistant', assistantRoutes);
   app.use('/api/v1/admin', adminRoutes);
   app.use('/api/v1/webhooks', webhookRoutes);
+  app.use('/api/v1/volunteers', volunteerRoutes);
+  app.use('/api/v1/blood', bloodRoutes);
+  app.use('/api/v1/notifications', notificationRoutes);
 
   return app;
 }

@@ -22,6 +22,7 @@ export function getDb(): DatabaseSync {
   initializeSchema(db);
   seedInitialData(db);
   ensureApprovedKnowledgeItems(db);
+  ensureCommunityModulesSeeded(db);
 
   dbInstance = db;
   return db;
@@ -260,6 +261,236 @@ function initializeSchema(db: DatabaseSync): void {
       entity_id TEXT,
       details_json TEXT NOT NULL,
       created_at TEXT NOT NULL
+    );
+
+    -- Shared RBAC & Notifications
+    CREATE TABLE IF NOT EXISTS user_roles (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      role_name TEXT NOT NULL,
+      granted_by INTEGER,
+      created_at TEXT NOT NULL,
+      UNIQUE(user_id, role_name)
+    );
+
+    CREATE TABLE IF NOT EXISTS notifications (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      category TEXT NOT NULL DEFAULT 'system',
+      title TEXT NOT NULL,
+      message TEXT NOT NULL,
+      link_path TEXT,
+      channel TEXT NOT NULL DEFAULT 'in_app',
+      status TEXT NOT NULL DEFAULT 'unread',
+      read_at TEXT,
+      created_at TEXT NOT NULL
+    );
+
+    -- Part A: Volunteer Management System
+    CREATE TABLE IF NOT EXISTS volunteer_profiles (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER UNIQUE NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      volunteer_code TEXT UNIQUE NOT NULL,
+      full_name TEXT NOT NULL,
+      phone TEXT NOT NULL,
+      email TEXT NOT NULL,
+      district TEXT NOT NULL,
+      working_area TEXT NOT NULL,
+      skills TEXT NOT NULL DEFAULT '',
+      interests TEXT NOT NULL DEFAULT '',
+      available_days TEXT NOT NULL DEFAULT '',
+      available_times TEXT NOT NULL DEFAULT '',
+      emergency_contact TEXT NOT NULL DEFAULT '',
+      intro TEXT NOT NULL DEFAULT '',
+      profile_picture_url TEXT,
+      status TEXT NOT NULL DEFAULT 'pending_verification',
+      verified_by INTEGER REFERENCES users(id),
+      verified_at TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS volunteer_opportunities (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      title TEXT NOT NULL,
+      description TEXT NOT NULL,
+      category TEXT NOT NULL,
+      location TEXT NOT NULL,
+      district TEXT NOT NULL,
+      area TEXT NOT NULL DEFAULT '',
+      event_date TEXT NOT NULL,
+      start_time TEXT NOT NULL,
+      end_time TEXT NOT NULL,
+      required_volunteers INTEGER NOT NULL DEFAULT 10,
+      required_skills TEXT NOT NULL DEFAULT '',
+      eligibility TEXT NOT NULL DEFAULT '',
+      application_deadline TEXT NOT NULL,
+      responsibilities TEXT NOT NULL DEFAULT '',
+      coordinator_name TEXT NOT NULL,
+      coordinator_phone TEXT NOT NULL,
+      coordinator_email TEXT NOT NULL DEFAULT '',
+      shifts_json TEXT NOT NULL DEFAULT '[]',
+      teams_json TEXT NOT NULL DEFAULT '[]',
+      status TEXT NOT NULL DEFAULT 'published',
+      related_blood_camp INTEGER NOT NULL DEFAULT 0,
+      created_by INTEGER NOT NULL REFERENCES users(id),
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS volunteer_applications (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      opportunity_id INTEGER NOT NULL REFERENCES volunteer_opportunities(id) ON DELETE CASCADE,
+      volunteer_id INTEGER NOT NULL REFERENCES volunteer_profiles(id) ON DELETE CASCADE,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      message TEXT NOT NULL DEFAULT '',
+      selected_shift TEXT,
+      status TEXT NOT NULL DEFAULT 'pending',
+      reviewed_by INTEGER REFERENCES users(id),
+      reviewed_at TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS volunteer_assignments (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      opportunity_id INTEGER NOT NULL REFERENCES volunteer_opportunities(id) ON DELETE CASCADE,
+      application_id INTEGER UNIQUE NOT NULL REFERENCES volunteer_applications(id) ON DELETE CASCADE,
+      volunteer_id INTEGER NOT NULL REFERENCES volunteer_profiles(id) ON DELETE CASCADE,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      team_name TEXT NOT NULL DEFAULT 'General Support Team',
+      role_notes TEXT NOT NULL DEFAULT '',
+      assigned_by INTEGER NOT NULL REFERENCES users(id),
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS volunteer_attendance (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      assignment_id INTEGER UNIQUE NOT NULL REFERENCES volunteer_assignments(id) ON DELETE CASCADE,
+      opportunity_id INTEGER NOT NULL REFERENCES volunteer_opportunities(id) ON DELETE CASCADE,
+      volunteer_id INTEGER NOT NULL REFERENCES volunteer_profiles(id) ON DELETE CASCADE,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      check_in_at TEXT,
+      check_out_at TEXT,
+      submitted_hours REAL NOT NULL DEFAULT 0,
+      approved_hours REAL NOT NULL DEFAULT 0,
+      completion_report TEXT NOT NULL DEFAULT '',
+      attendance_status TEXT NOT NULL DEFAULT 'scheduled',
+      review_status TEXT NOT NULL DEFAULT 'not_submitted',
+      reviewed_by INTEGER REFERENCES users(id),
+      review_note TEXT,
+      reviewed_at TEXT,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS volunteer_hour_reviews (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      attendance_id INTEGER NOT NULL REFERENCES volunteer_attendance(id) ON DELETE CASCADE,
+      reviewer_user_id INTEGER NOT NULL REFERENCES users(id),
+      decision TEXT NOT NULL,
+      approved_hours REAL NOT NULL DEFAULT 0,
+      note TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL
+    );
+
+    -- Part B: Blood Donation Management System
+    CREATE TABLE IF NOT EXISTS donor_profiles (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER UNIQUE NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      donor_code TEXT UNIQUE NOT NULL,
+      full_name TEXT NOT NULL,
+      phone TEXT NOT NULL,
+      email TEXT,
+      blood_group TEXT NOT NULL,
+      division TEXT NOT NULL,
+      district TEXT NOT NULL,
+      upazila TEXT NOT NULL DEFAULT '',
+      area TEXT NOT NULL DEFAULT '',
+      last_donation_date TEXT,
+      availability_status TEXT NOT NULL DEFAULT 'available',
+      verification_status TEXT NOT NULL DEFAULT 'pending_verification',
+      allow_requests INTEGER NOT NULL DEFAULT 1,
+      notify_in_app INTEGER NOT NULL DEFAULT 1,
+      emergency_contact TEXT,
+      verified_by INTEGER REFERENCES users(id),
+      verified_at TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS blood_requests (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      request_code TEXT UNIQUE NOT NULL,
+      requester_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      blood_group TEXT NOT NULL,
+      units_needed INTEGER NOT NULL DEFAULT 1,
+      units_confirmed INTEGER NOT NULL DEFAULT 0,
+      patient_name TEXT,
+      hospital_name TEXT NOT NULL,
+      hospital_address TEXT NOT NULL,
+      district TEXT NOT NULL,
+      required_date TEXT NOT NULL,
+      required_time TEXT NOT NULL,
+      contact_name TEXT NOT NULL,
+      contact_phone TEXT NOT NULL,
+      urgency TEXT NOT NULL DEFAULT 'normal',
+      notes TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'pending_review',
+      is_flagged INTEGER NOT NULL DEFAULT 0,
+      flag_reason TEXT,
+      reviewed_by INTEGER REFERENCES users(id),
+      reviewed_at TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS donor_contact_requests (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      blood_request_id INTEGER NOT NULL REFERENCES blood_requests(id) ON DELETE CASCADE,
+      donor_id INTEGER NOT NULL REFERENCES donor_profiles(id) ON DELETE CASCADE,
+      requested_by_user_id INTEGER NOT NULL REFERENCES users(id),
+      requester_note TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'pending',
+      consent_granted INTEGER NOT NULL DEFAULT 0,
+      consent_at TEXT,
+      donor_response_note TEXT,
+      responded_at TEXT,
+      created_at TEXT NOT NULL,
+      UNIQUE(blood_request_id, donor_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS donor_responses (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      contact_request_id INTEGER NOT NULL REFERENCES donor_contact_requests(id) ON DELETE CASCADE,
+      donor_id INTEGER NOT NULL REFERENCES donor_profiles(id) ON DELETE CASCADE,
+      response TEXT NOT NULL,
+      note TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS donor_consents (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      donor_id INTEGER NOT NULL REFERENCES donor_profiles(id) ON DELETE CASCADE,
+      blood_request_id INTEGER NOT NULL REFERENCES blood_requests(id) ON DELETE CASCADE,
+      contact_request_id INTEGER NOT NULL REFERENCES donor_contact_requests(id) ON DELETE CASCADE,
+      consent_given INTEGER NOT NULL DEFAULT 1,
+      granted_at TEXT NOT NULL,
+      revoked_at TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS donation_records (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      donor_id INTEGER NOT NULL REFERENCES donor_profiles(id) ON DELETE CASCADE,
+      blood_request_id INTEGER REFERENCES blood_requests(id) ON DELETE SET NULL,
+      donation_date TEXT NOT NULL,
+      blood_group TEXT NOT NULL,
+      hospital_location TEXT NOT NULL,
+      units INTEGER NOT NULL DEFAULT 1,
+      verified_status TEXT NOT NULL DEFAULT 'verified',
+      verified_by INTEGER NOT NULL REFERENCES users(id),
+      notes TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
     );
   `);
 }
@@ -708,6 +939,365 @@ function ensureApprovedKnowledgeItems(db: DatabaseSync): void {
       insertKb.run(item.topic, item.language, item.title, item.content, item.source);
     } else {
       updateKb.run(item.title, item.content, item.source, existing.id);
+    }
+  }
+}
+
+function ensureCommunityModulesSeeded(db: DatabaseSync): void {
+  const now = new Date().toISOString();
+
+  // Ensure Super Admin role & coordinator demo accounts exist idempotently
+  const adminUser = db
+    .prepare(`SELECT id FROM users WHERE email = 'admin@smartzakat.org' LIMIT 1`)
+    .get() as { id: number } | undefined;
+
+  if (adminUser) {
+    for (const r of ['super_admin', 'volunteer_coordinator', 'blood_coordinator']) {
+      db.prepare(
+        `INSERT OR IGNORE INTO user_roles (user_id, role_name, granted_by, created_at) VALUES (?, ?, ?, ?)`,
+      ).run(adminUser.id, r, adminUser.id, now);
+    }
+  }
+
+  const ensureDemoUser = (
+    name: string,
+    email: string,
+    phone: string,
+    password: string,
+    role: string,
+    extraRoles: string[],
+  ): number => {
+    const existing = db.prepare(`SELECT id FROM users WHERE email = ? LIMIT 1`).get(email) as
+      | { id: number }
+      | undefined;
+    let uid: number;
+    if (existing) {
+      uid = Number(existing.id);
+    } else {
+      const hash = bcrypt.hashSync(password, 10);
+      const res = db
+        .prepare(
+          `INSERT INTO users (name, email, phone, password_hash, role, status, preferred_language, created_at)
+           VALUES (?, ?, ?, ?, ?, 'active', 'en', ?)`,
+        )
+        .run(name, email, phone, hash, role, now);
+      uid = Number(res.lastInsertRowid);
+    }
+    for (const r of extraRoles) {
+      db.prepare(
+        `INSERT OR IGNORE INTO user_roles (user_id, role_name, granted_by, created_at) VALUES (?, ?, ?, ?)`,
+      ).run(uid, r, adminUser?.id ?? uid, now);
+    }
+    return uid;
+  };
+
+  // Seed Volunteer Coordinator & Blood Coordinator demo accounts
+  const vCoordId = ensureDemoUser(
+    'Tanvir Hasan (Volunteer Coordinator)',
+    'vcoord@smartzakat.org',
+    '+8801711000010',
+    'CoordPass123!',
+    'volunteer_coordinator',
+    ['volunteer_coordinator'],
+  );
+  const bCoordId = ensureDemoUser(
+    'Dr. Farhana Rahman (Blood Coordinator)',
+    'bcoord@smartzakat.org',
+    '+8801711000011',
+    'CoordPass123!',
+    'blood_coordinator',
+    ['blood_coordinator'],
+  );
+
+  // Seed two community member accounts so Donor Search & Volunteer directory have realistic records
+  const member1Id = ensureDemoUser(
+    'Mahmudul Islam',
+    'mahmud@example.com',
+    '+8801711000021',
+    'DonorPass123!',
+    'donor',
+    ['volunteer', 'blood_donor'],
+  );
+  const member2Id = ensureDemoUser(
+    'Sadia Afrin',
+    'sadia@example.com',
+    '+8801711000022',
+    'DonorPass123!',
+    'donor',
+    ['blood_donor'],
+  );
+
+  const rahim = db
+    .prepare(`SELECT id FROM users WHERE email = 'rahim@example.com' LIMIT 1`)
+    .get() as { id: number } | undefined;
+
+  // Seed initial Volunteer Profiles & Opportunities only if empty
+  const oppCount = db.prepare(`SELECT COUNT(*) as cnt FROM volunteer_opportunities`).get() as {
+    cnt: number;
+  };
+  if (oppCount.cnt === 0) {
+    const creatorId = adminUser?.id ?? vCoordId;
+
+    // Seed verified volunteer profile for Rahim (can also participate right away) & Mahmudul
+    if (rahim) {
+      db.prepare(
+        `INSERT OR IGNORE INTO volunteer_profiles (
+          user_id, volunteer_code, full_name, phone, email, district, working_area,
+          skills, interests, available_days, available_times, emergency_contact, intro,
+          status, verified_by, verified_at, created_at, updated_at
+        ) VALUES (?, 'VOL-1001', 'Rahim Ahmed', '+8801711000001', 'rahim@example.com', 'Dhaka', 'Mirpur & Dhanmondi',
+          'Logistics, First Aid, Community Outreach', 'Food Distribution, Medical Camp, Blood Donation Campaign',
+          'Friday, Saturday', '09:00 AM - 05:00 PM', '+8801711999001 (Brother)',
+          'Active community volunteer helping coordinate local food and medical drives in Dhaka.',
+          'approved', ?, ?, ?, ?)`,
+      ).run(rahim.id, creatorId, now, now, now);
+      db.prepare(
+        `INSERT OR IGNORE INTO user_roles (user_id, role_name, granted_by, created_at) VALUES (?, 'volunteer', ?, ?)`,
+      ).run(rahim.id, creatorId, now);
+    }
+
+    db.prepare(
+      `INSERT OR IGNORE INTO volunteer_profiles (
+        user_id, volunteer_code, full_name, phone, email, district, working_area,
+        skills, interests, available_days, available_times, emergency_contact, intro,
+        status, verified_by, verified_at, created_at, updated_at
+      ) VALUES (?, 'VOL-1002', 'Mahmudul Islam', '+8801711000021', 'mahmud@example.com', 'Dhaka', 'Uttara & Mirpur',
+        'Event Registration, Data Entry, Crowd Coordination', 'Blood Donation Campaign, Disaster Relief',
+        'Friday, Saturday, Wednesday', '10:00 AM - 06:00 PM', '+8801711999021',
+        'Experienced university blood club coordinator.',
+        'pending_verification', NULL, NULL, ?, ?)`,
+    ).run(member1Id, now, now);
+
+    // Seed 3 realistic Volunteer Opportunities including an integrated Blood Donation Camp
+    const insertOpp = db.prepare(
+      `INSERT INTO volunteer_opportunities (
+        title, description, category, location, district, area,
+        event_date, start_time, end_time, required_volunteers,
+        required_skills, eligibility, application_deadline, responsibilities,
+        coordinator_name, coordinator_phone, coordinator_email,
+        shifts_json, teams_json, status, related_blood_camp, created_by, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+
+    const opp1 = insertOpp.run(
+      'Dhaka Community Food Distribution Program',
+      'Pack and distribute monthly nutrition kits to 250 low-income families across Mirpur and Mohammadpur with structured team coordination.',
+      'Food Distribution',
+      'Mirpur 10 Community Ground',
+      'Dhaka',
+      'Mirpur 10',
+      '2026-12-18',
+      '08:30',
+      '14:30',
+      20,
+      'Teamwork, Packaging, Registration',
+      'Verified volunteers aged 18+ able to assist on-site.',
+      '2026-12-15',
+      'Check in beneficiaries, pack dry food kits, guide distribution queues, and maintain kit inventory.',
+      'Tanvir Hasan',
+      '+8801711000010',
+      'vcoord@smartzakat.org',
+      JSON.stringify(['Morning Shift (08:30 - 11:30)', 'Midday Shift (11:30 - 14:30)']),
+      JSON.stringify([
+        { teamName: 'Registration Team', requiredCount: 4 },
+        { teamName: 'Food Packaging Team', requiredCount: 6 },
+        { teamName: 'Distribution Team', requiredCount: 8 },
+        { teamName: 'Coordination Team', requiredCount: 2 },
+      ]),
+      'published',
+      0,
+      creatorId,
+      now,
+      now,
+    );
+
+    insertOpp.run(
+      'City Hospital Annual Blood Donation Camp',
+      'Integrated blood donation drive supporting hospital thalassemia and emergency surgery wards. Volunteers manage donor welcome desks while donors donate safely.',
+      'Blood Donation Campaign',
+      'City Hospital Courtyard, Dhanmondi',
+      'Dhaka',
+      'Dhanmondi',
+      '2026-12-22',
+      '09:00',
+      '16:00',
+      15,
+      'Hospitality, First Aid, Registration',
+      'Approved volunteers with communication or medical support interest.',
+      '2026-12-20',
+      'Guide blood donors through check-in, refreshment station, and hospital screening desk.',
+      'Dr. Farhana Rahman',
+      '+8801711000011',
+      'bcoord@smartzakat.org',
+      JSON.stringify(['Shift A (09:00 - 12:30)', 'Shift B (12:30 - 16:00)']),
+      JSON.stringify([
+        { teamName: 'Donor Welcome Desk', requiredCount: 5 },
+        { teamName: 'Refreshment & Care Team', requiredCount: 5 },
+        { teamName: 'Screening Queue Support', requiredCount: 5 },
+      ]),
+      'published',
+      1,
+      creatorId,
+      now,
+      now,
+    );
+
+    insertOpp.run(
+      'Sylhet Mobile Medical & Eye Checkup Camp',
+      'Support partner doctors providing free primary consultations, blood pressure screening, and essential medicines.',
+      'Medical Camp',
+      'Zindabazar Community School',
+      'Sylhet',
+      'Zindabazar',
+      '2026-12-28',
+      '09:00',
+      '15:00',
+      12,
+      'Patient Queue Management, Pharmacy Assist',
+      'Approved volunteers in Sylhet division.',
+      '2026-12-24',
+      'Organize patient tokens, assist elderly visitors, and help log prescription handouts.',
+      'Tanvir Hasan',
+      '+8801711000010',
+      'vcoord@smartzakat.org',
+      JSON.stringify(['Full Day (09:00 - 15:00)']),
+      JSON.stringify([
+        { teamName: 'Token & Intake Desk', requiredCount: 4 },
+        { teamName: 'Medicine Counter Support', requiredCount: 4 },
+        { teamName: 'Field Logistics', requiredCount: 4 },
+      ]),
+      'published',
+      0,
+      creatorId,
+      now,
+      now,
+    );
+
+    // Seed one active assignment for Rahim on Opp 1 so My Assignments & Attendance are immediately visible
+    if (rahim) {
+      const vol = db
+        .prepare(`SELECT id FROM volunteer_profiles WHERE user_id = ? LIMIT 1`)
+        .get(rahim.id) as { id: number } | undefined;
+      if (vol) {
+        const appRes = db
+          .prepare(
+            `INSERT INTO volunteer_applications (
+              opportunity_id, volunteer_id, user_id, message, selected_shift, status, reviewed_by, reviewed_at, created_at, updated_at
+            ) VALUES (?, ?, ?, 'Happy to support the morning registration desk.', 'Morning Shift (08:30 - 11:30)', 'assigned', ?, ?, ?, ?)`,
+          )
+          .run(opp1.lastInsertRowid, vol.id, rahim.id, creatorId, now, now, now);
+
+        const assignRes = db
+          .prepare(
+            `INSERT INTO volunteer_assignments (
+              opportunity_id, application_id, volunteer_id, user_id, team_name, role_notes, assigned_by, created_at
+            ) VALUES (?, ?, ?, ?, 'Registration Team', 'Lead beneficiary check-in counter A.', ?, ?)`,
+          )
+          .run(opp1.lastInsertRowid, appRes.lastInsertRowid, vol.id, rahim.id, creatorId, now);
+
+        db.prepare(
+          `INSERT INTO volunteer_attendance (
+            assignment_id, opportunity_id, volunteer_id, user_id, attendance_status, review_status, updated_at
+          ) VALUES (?, ?, ?, ?, 'scheduled', 'not_submitted', ?)`,
+        ).run(assignRes.lastInsertRowid, opp1.lastInsertRowid, vol.id, rahim.id, now);
+      }
+    }
+  }
+
+  // Seed initial Blood Donors & Blood Requests only if empty
+  const donorCount = db.prepare(`SELECT COUNT(*) as cnt FROM donor_profiles`).get() as {
+    cnt: number;
+  };
+  if (donorCount.cnt === 0) {
+    const verifierId = adminUser?.id ?? bCoordId;
+
+    const d1 = db
+      .prepare(
+        `INSERT INTO donor_profiles (
+          user_id, donor_code, full_name, phone, email, blood_group, division, district, upazila, area,
+          last_donation_date, availability_status, verification_status, allow_requests, notify_in_app,
+          emergency_contact, verified_by, verified_at, created_at, updated_at
+        ) VALUES (?, 'BDN-1001', 'Mahmudul Islam', '+8801711000021', 'mahmud@example.com', 'B+', 'Dhaka', 'Dhaka', 'Mirpur', 'Mirpur 10',
+          '2026-06-15', 'available', 'verified', 1, 1, '+8801711999021', ?, ?, ?, ?)`,
+      )
+      .run(member1Id, verifierId, now, now, now);
+
+    db.prepare(
+      `INSERT INTO donor_profiles (
+        user_id, donor_code, full_name, phone, email, blood_group, division, district, upazila, area,
+        last_donation_date, availability_status, verification_status, allow_requests, notify_in_app,
+        emergency_contact, verified_by, verified_at, created_at, updated_at
+      ) VALUES (?, 'BDN-1002', 'Sadia Afrin', '+8801711000022', 'sadia@example.com', 'O+', 'Dhaka', 'Dhaka', 'Dhanmondi', 'Dhanmondi 27',
+        '2026-05-10', 'available', 'verified', 1, 1, '+8801711999022', ?, ?, ?, ?)`,
+    ).run(member2Id, verifierId, now, now, now);
+
+    if (rahim) {
+      const dRahim = db
+        .prepare(
+          `INSERT INTO donor_profiles (
+            user_id, donor_code, full_name, phone, email, blood_group, division, district, upazila, area,
+            last_donation_date, availability_status, verification_status, allow_requests, notify_in_app,
+            emergency_contact, verified_by, verified_at, created_at, updated_at
+          ) VALUES (?, 'BDN-1003', 'Rahim Ahmed', '+8801711000001', 'rahim@example.com', 'B+', 'Dhaka', 'Dhaka', 'Mirpur', 'Mirpur 12',
+            '2026-04-20', 'available', 'verified', 1, 1, '+8801711999001', ?, ?, ?, ?)`,
+        )
+        .run(rahim.id, verifierId, now, now, now);
+
+      db.prepare(
+        `INSERT OR IGNORE INTO user_roles (user_id, role_name, granted_by, created_at) VALUES (?, 'blood_donor', ?, ?)`,
+      ).run(rahim.id, verifierId, now);
+
+      // Seed 1 historical verified donation for Rahim
+      db.prepare(
+        `INSERT INTO donation_records (
+          donor_id, blood_request_id, donation_date, blood_group, hospital_location, units,
+          verified_status, verified_by, notes, created_at, updated_at
+        ) VALUES (?, NULL, '2026-04-20', 'B+', 'Dhaka Medical College Hospital', 1, 'verified', ?, 'Verified whole blood donation.', ?, ?)`,
+      ).run(dRahim.lastInsertRowid, verifierId, now, now);
+
+      // Seed 1 active approved Blood Request (BR-1001) & 1 pending review request
+      const req1 = db
+        .prepare(
+          `INSERT INTO blood_requests (
+            request_code, requester_user_id, blood_group, units_needed, units_confirmed,
+            patient_name, hospital_name, hospital_address, district, required_date, required_time,
+            contact_name, contact_phone, urgency, notes, status, reviewed_by, reviewed_at, created_at, updated_at
+          ) VALUES ('BR-1001', ?, 'B+', 3, 1, 'Anwar Hossain', 'Dhaka Medical College Hospital',
+            'Secretariat Road, Ramna, Dhaka', 'Dhaka', '2026-11-25', '11:00',
+            'Kamrul Hasan', '+8801812000101', 'emergency', 'Scheduled cardiac surgery — please bring NID for hospital blood bank screening.',
+            'partially_fulfilled', ?, ?, ?, ?)`,
+        )
+        .run(member2Id, verifierId, now, now, now);
+
+      // Contact Rahim & Mahmudul for BR-1001 so Rahim sees a real incoming request in Donor Dashboard!
+      db.prepare(
+        `INSERT INTO donor_contact_requests (
+          blood_request_id, donor_id, requested_by_user_id, requester_note, status, consent_granted, created_at
+        ) VALUES (?, ?, ?, 'Urgent B+ match needed at DMCH Blood Bank.', 'pending', 0, ?)`,
+      ).run(req1.lastInsertRowid, dRahim.lastInsertRowid, verifierId, now);
+
+      const cr2 = db
+        .prepare(
+          `INSERT INTO donor_contact_requests (
+            blood_request_id, donor_id, requested_by_user_id, requester_note, status, consent_granted, consent_at, donor_response_note, responded_at, created_at
+          ) VALUES (?, ?, ?, 'Urgent B+ match needed at DMCH Blood Bank.', 'accepted', 1, ?, 'I can reach DMCH by 10:30 AM.', ?, ?)`,
+        )
+        .run(req1.lastInsertRowid, d1.lastInsertRowid, verifierId, now, now, now);
+
+      db.prepare(
+        `INSERT INTO donor_consents (donor_id, blood_request_id, contact_request_id, consent_given, granted_at)
+         VALUES (?, ?, ?, 1, ?)`,
+      ).run(d1.lastInsertRowid, req1.lastInsertRowid, cr2.lastInsertRowid, now);
+
+      db.prepare(
+        `INSERT INTO notifications (user_id, category, title, message, link_path, channel, status, created_at)
+         VALUES (?, 'blood', 'New matching blood request (BR-1001)', 'Urgent B+ blood needed (3 units) at Dhaka Medical College Hospital. Review and respond in your Donor Dashboard.', '/blood?tab=donor', 'in_app', 'unread', ?)`,
+      ).run(rahim.id, now);
+
+      db.prepare(
+        `INSERT INTO notifications (user_id, category, title, message, link_path, channel, status, created_at)
+         VALUES (?, 'volunteer', 'Volunteer assignment confirmed', 'You are assigned to the Registration Team for Dhaka Community Food Distribution Program on 2026-12-18.', '/volunteers?tab=dashboard', 'in_app', 'unread', ?)`,
+      ).run(rahim.id, now);
     }
   }
 }

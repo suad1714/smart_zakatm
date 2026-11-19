@@ -27,6 +27,24 @@ router.get('/impact', (_req, res) => {
     .prepare(`SELECT COUNT(*) as cnt FROM patient_cases WHERE verification_status = 'verified'`)
     .get() as { cnt: number };
 
+  const approvedVolunteers = db
+    .prepare(`SELECT COUNT(*) as cnt FROM volunteer_profiles WHERE status = 'approved'`)
+    .get() as { cnt: number };
+
+  const openOpportunities = db
+    .prepare(`SELECT COUNT(*) as cnt FROM volunteer_opportunities WHERE status = 'published'`)
+    .get() as { cnt: number };
+
+  const verifiedBloodDonors = db
+    .prepare(`SELECT COUNT(*) as cnt FROM donor_profiles WHERE verification_status = 'verified'`)
+    .get() as { cnt: number };
+
+  const activeBloodRequests = db
+    .prepare(
+      `SELECT COUNT(*) as cnt FROM blood_requests WHERE status NOT IN ('fulfilled', 'cancelled', 'expired', 'closed')`,
+    )
+    .get() as { cnt: number };
+
   res.json({
     impact: {
       totalDonatedBdt: Number(totals.total_donated),
@@ -34,6 +52,10 @@ router.get('/impact', (_req, res) => {
       partnerHospitals: Number(hospitals.cnt),
       verifiedCasesCount: Number(activeCases.cnt),
       totalVerifiedTransactions: Number(totals.total_transactions),
+      approvedVolunteers: Number(approvedVolunteers.cnt),
+      openOpportunities: Number(openOpportunities.cnt),
+      verifiedBloodDonors: Number(verifiedBloodDonors.cnt),
+      activeBloodRequests: Number(activeBloodRequests.cnt),
       refreshedAt: new Date().toISOString(),
     },
   });

@@ -5,6 +5,8 @@ import { apiRequest, ApiError } from '../services/api';
 import { NisabBasis, ZakatConfig } from '../domain/types';
 import { formatBdShortScale, formatBdt, formatCompactBdt, formatNumber } from '../i18n/formatters';
 import { getGoldNisabThresholdBdt, getSilverNisabThresholdBdt, gramsToVori } from '../domain/zakat';
+import { AdminVolunteerPanel } from '../components/AdminVolunteerPanel';
+import { AdminBloodPanel } from '../components/AdminBloodPanel';
 
 interface AdminOverviewData {
   metrics: {
@@ -43,7 +45,15 @@ interface AdminOverviewData {
   config: ZakatConfig;
 }
 
-type AdminSection = 'overview' | 'patient_review' | 'campaigns' | 'disbursements' | 'donors' | 'reports';
+type AdminSection =
+  | 'overview'
+  | 'patient_review'
+  | 'campaigns'
+  | 'disbursements'
+  | 'donors'
+  | 'reports'
+  | 'volunteers'
+  | 'blood';
 
 export function AdminOverviewPage() {
   const { user, authLoaded, language, t, navigate, refreshConfig } = useApp();
@@ -58,6 +68,27 @@ export function AdminOverviewPage() {
   const [silverPrice, setSilverPrice] = useState('145');
   const [nisabBasis, setNisabBasis] = useState<NisabBasis>('silver');
   const [configMsg, setConfigMsg] = useState<string | null>(null);
+
+  const caps = user?.capabilities ?? [];
+  const canZakatAdmin = Boolean(
+    user &&
+      (user.role === 'admin' ||
+        user.role === 'scholar' ||
+        caps.includes('super_admin')),
+  );
+  const canVolunteerCoord = Boolean(
+    user &&
+      (canZakatAdmin ||
+        user.role === 'volunteer_coordinator' ||
+        caps.includes('volunteer_coordinator')),
+  );
+  const canBloodCoord = Boolean(
+    user &&
+      (canZakatAdmin ||
+        user.role === 'blood_coordinator' ||
+        caps.includes('blood_coordinator')),
+  );
+  const hasAnyAdminAccess = canZakatAdmin || canVolunteerCoord || canBloodCoord;
 
   const loadOverview = useCallback(async () => {
     setLoading(true);
@@ -81,8 +112,17 @@ export function AdminOverviewPage() {
       navigate('/login?redirect=/admin');
       return;
     }
-    loadOverview();
-  }, [user, authLoaded, navigate, loadOverview]);
+    if (canZakatAdmin) {
+      loadOverview();
+    } else {
+      setLoading(false);
+      if (canVolunteerCoord) {
+        setSection((prev) => (prev === 'volunteers' || (prev === 'blood' && canBloodCoord) ? prev : 'volunteers'));
+      } else if (canBloodCoord) {
+        setSection('blood');
+      }
+    }
+  }, [user, authLoaded, navigate, loadOverview, canZakatAdmin, canVolunteerCoord, canBloodCoord]);
 
   const handleDecision = async (caseId: number, decision: 'approve' | 'reject') => {
     await apiRequest(`/api/v1/admin/cases/${caseId}/review`, {
@@ -116,12 +156,12 @@ export function AdminOverviewPage() {
 
   if (!user) return null;
 
-  if (user.role !== 'admin' && user.role !== 'scholar') {
+  if (!hasAnyAdminAccess) {
     return (
       <div className="bg-white border border-[#E6E2D8] rounded-2xl p-8 space-y-4">
         <h1 className="text-xl font-bold text-[#1D2B24]">{t.admin.title}</h1>
         <p className="text-sm text-red-800">
-          Authorised administrator or scholar-board role required. Please sign in with an admin account.
+          Authorised administrator, scholar-board, volunteer coordinator, or blood coordinator role required.
         </p>
         <button
           type="button"
@@ -135,12 +175,32 @@ export function AdminOverviewPage() {
   }
 
   const sidebarItems: { id: AdminSection; label: string; count?: number }[] = [
-    { id: 'overview', label: t.admin.overview },
-    { id: 'patient_review', label: t.admin.patientReview, count: data?.metrics.pendingVerification },
-    { id: 'campaigns', label: t.admin.campaigns },
-    { id: 'disbursements', label: t.admin.disbursements },
-    { id: 'donors', label: t.admin.donors },
-    { id: 'reports', label: t.admin.reports },
+    ...(canZakatAdmin
+      ? [
+          { id: 'overview' as const, label: t.admin.overview },
+          { id: 'patient_review' as const, label: t.admin.patientReview, count: data?.metrics.pendingVerification },
+          { id: 'campaigns' as const, label: t.admin.campaigns },
+          { id: 'disbursements' as const, label: t.admin.disbursements },
+          { id: 'donors' as const, label: t.admin.donors },
+          { id: 'reports' as const, label: t.admin.reports },
+        ]
+      : []),
+    ...(canVolunteerCoord
+      ? [
+          {
+            id: 'volunteers' as const,
+            label: language === 'bn' ? 'স্বেচ্ছাসেবক ব্যবস্থাপনা' : 'Volunteer Management',
+          },
+        ]
+      : []),
+    ...(canBloodCoord
+      ? [
+          {
+            id: 'blood' as const,
+            label: language === 'bn' ? 'রক্তদান ব্যবস্থাপনা' : 'Blood Donation Network',
+          },
+        ]
+      : []),
   ];
 
   const maxBar = Math.max(1, ...(data?.donationActivity.bars.map((b) => b.amountBdt) ?? [1]));
@@ -178,12 +238,18 @@ export function AdminOverviewPage() {
       </aside>
 
       <div className="lg:col-span-9 space-y-6">
-        <div>
-          <h1 className="text-3xl font-bold text-[#1D2B24]">{t.admin.title}</h1>
-          <p className="text-sm text-[#5C6B62] mt-1">{t.admin.subtitle}</p>
-        </div>
+        {section !== 'volunteers' && section !== 'blood' && (
+          <div>
+            <h1 className="text-3xl font-bold text-[#1D2B24]">{t.admin.title}</h1>
+            <p className="text-sm text-[#5C6B62] mt-1">{t.admin.subtitle}</p>
+          </div>
+        )}
 
-        {loading || !data ? (
+        {section === 'volunteers' && canVolunteerCoord ? (
+          <AdminVolunteerPanel />
+        ) : section === 'blood' && canBloodCoord ? (
+          <AdminBloodPanel />
+        ) : loading || !data ? (
           <div className="bg-white border border-[#E6E2D8] rounded-2xl p-8 text-sm text-[#5C6B62]">
             {error || t.common.loading}
           </div>

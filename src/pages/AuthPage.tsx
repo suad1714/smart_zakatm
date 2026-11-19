@@ -30,8 +30,16 @@ export function AuthPage() {
       setSessionToken(sessionToken);
     }
     setUser(loggedInUser);
-    const defaultTarget =
-      loggedInUser.role === 'admin' || loggedInUser.role === 'scholar' ? '/admin' : '/dashboard';
+    const caps = loggedInUser.capabilities ?? [];
+    const isStaff =
+      loggedInUser.role === 'admin' ||
+      loggedInUser.role === 'scholar' ||
+      loggedInUser.role === 'volunteer_coordinator' ||
+      loggedInUser.role === 'blood_coordinator' ||
+      caps.includes('super_admin') ||
+      caps.includes('volunteer_coordinator') ||
+      caps.includes('blood_coordinator');
+    const defaultTarget = isStaff ? '/admin' : '/dashboard';
     navigate(explicitRedirect || defaultTarget);
   };
 

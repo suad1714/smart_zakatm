@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import { NextFunction, Request, Response } from 'express';
 import { serverConfig } from '../config';
 import { getDb } from '../db/database';
-import { User, UserRole } from '../../src/domain/types';
+import { CapabilityRole, User, UserRole } from '../../src/domain/types';
 
 export interface AuthenticatedRequest extends Request {
   user?: User;
@@ -70,6 +70,27 @@ export function clearSessionCookie(req: Request, res: Response): void {
   });
 }
 
+export function getUserCapabilities(userId: number, baseRole: UserRole): CapabilityRole[] {
+  const db = getDb();
+  const rows = db
+    .prepare(`SELECT role_name FROM user_roles WHERE user_id = ?`)
+    .all(userId) as { role_name: string }[];
+  const set = new Set<CapabilityRole>();
+  for (const r of rows) {
+    set.add(r.role_name as CapabilityRole);
+  }
+  if (baseRole === 'admin') {
+    set.add('super_admin');
+    set.add('volunteer_coordinator');
+    set.add('blood_coordinator');
+  } else if (baseRole === 'volunteer_coordinator') {
+    set.add('volunteer_coordinator');
+  } else if (baseRole === 'blood_coordinator') {
+    set.add('blood_coordinator');
+  }
+  return Array.from(set);
+}
+
 export function attachSessionUser(req: AuthenticatedRequest, res: Response, next: NextFunction): void {
   const authHeader = req.headers.authorization;
   const bearerToken =
@@ -117,13 +138,16 @@ export function attachSessionUser(req: AuthenticatedRequest, res: Response, next
   );
   setSessionCookie(req, res, token);
 
+  const userId = Number(row.id);
+  const baseRole = String(row.role) as UserRole;
   req.sessionToken = token;
   req.user = {
-    id: Number(row.id),
+    id: userId,
     name: String(row.name),
     email: String(row.email),
     phone: row.phone ? String(row.phone) : null,
-    role: String(row.role) as UserRole,
+    role: baseRole,
+    capabilities: getUserCapabilities(userId, baseRole),
     status: String(row.status) as 'active' | 'locked',
     preferredLanguage: String(row.preferred_language) as 'en' | 'bn',
     createdAt: String(row.created_at),
@@ -158,6 +182,34 @@ export function requireRole(...allowedRoles: UserRole[]) {
         error: {
           code: 'FORBIDDEN',
           message: 'You do not have permission to access this resource.',
+        },
+      });
+      return;
+    }
+    next();
+  };
+}
+
+export function userHasCapability(user: User | undefined, ...caps: CapabilityRole[]): boolean {
+  if (!user) return false;
+  const userCaps = user.capabilities ?? getUserCapabilities(user.id, user.role);
+  if (userCaps.includes('super_admin') || user.role === 'admin') return true;
+  return caps.some((c) => userCaps.includes(c));
+}
+
+export function requireCapability(...allowedCaps: CapabilityRole[]) {
+  return (req: AuthenticatedRequest, res: Response, next: NextFunction): void => {
+    if (!req.user) {
+      res.status(401).json({
+        error: { code: 'UNAUTHORIZED', message: 'Authentication required.' },
+      });
+      return;
+    }
+    if (!userHasCapability(req.user, ...allowedCaps)) {
+      res.status(403).json({
+        error: {
+          code: 'FORBIDDEN',
+          message: 'Coordinator or administrator permission required.',
         },
       });
       return;

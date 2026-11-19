@@ -35,7 +35,7 @@ export function ProofOfPaymentPage({ donationId }: { donationId: number }) {
     // Safe impact summary containing zero personal or patient data (BR-15 / UC-7)
     const summary = `I contributed ${formatBdt(donation.amountBdt, language)} (${
       donation.type === 'zakat' ? 'Zakat' : 'Sadaqah'
-    }) via Smart Zakat across ${donation.allocations.length} verified medical & charity allocation(s).`;
+    }) via মানবসেতু across ${donation.allocations.length} verified medical & charity allocation(s).`;
 
     try {
       await navigator.clipboard.writeText(summary);

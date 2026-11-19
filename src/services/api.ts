@@ -52,7 +52,22 @@ export class ApiError extends Error {
   }
 }
 
+function isBackendOnlyCommunityRoute(path: string): boolean {
+  return (
+    path.startsWith('/api/v1/volunteers') ||
+    path.startsWith('/api/v1/blood') ||
+    path.startsWith('/api/v1/notifications')
+  );
+}
+
 function runStaticApi<T>(path: string, options: RequestInit): T {
+  if (isBackendOnlyCommunityRoute(path)) {
+    throw new ApiError(
+      'BACKEND_NOT_CONFIGURED',
+      'The Volunteer Management and Blood Donation backend API is not connected on this static host. Run the Node/Express + SQLite server (npm run dev / npm start) to use persistent database workflows.',
+      503,
+    );
+  }
   try {
     return handleStaticApiRequest<T>(path, options, getSessionToken(), getGuestSessionId());
   } catch (err) {
@@ -94,6 +109,13 @@ export async function apiRequest<T>(
       credentials: 'include',
     });
   } catch {
+    if (isBackendOnlyCommunityRoute(path)) {
+      throw new ApiError(
+        'BACKEND_UNREACHABLE',
+        'Unable to reach the backend server. Please verify the Express server is running.',
+        503,
+      );
+    }
     staticFallbackActive = true;
     return runStaticApi<T>(path, options);
   }
@@ -101,6 +123,13 @@ export async function apiRequest<T>(
   const contentType = (res.headers.get('content-type') || '').toLowerCase();
   // On static hosts (like Netlify SPA fallback), /api/* returns HTML or 404/405 without JSON
   if (!contentType.includes('application/json')) {
+    if (isBackendOnlyCommunityRoute(path)) {
+      throw new ApiError(
+        'BACKEND_NOT_CONFIGURED',
+        'The Volunteer Management and Blood Donation backend API is not available on a static-only deployment. Deploy with the Express server enabled.',
+        503,
+      );
+    }
     staticFallbackActive = true;
     return runStaticApi<T>(path, options);
   }
@@ -163,6 +192,27 @@ export async function downloadAuthenticatedPdf(path: string, filename: string): 
     }
   }
 
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export async function downloadAuthenticatedCsv(path: string, filename: string): Promise<void> {
+  const headers = new Headers();
+  const token = getSessionToken();
+  if (token) {
+    headers.set('Authorization', `Bearer ${token}`);
+  }
+  const res = await fetch(path, { headers, credentials: 'include' });
+  if (!res.ok) {
+    throw new ApiError('EXPORT_FAILED', 'Unable to export CSV records.', res.status);
+  }
+  const blob = await res.blob();
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;

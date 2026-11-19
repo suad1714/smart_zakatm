@@ -1,6 +1,20 @@
 export type LanguageCode = 'en' | 'bn';
 
-export type UserRole = 'guest' | 'donor' | 'admin' | 'scholar' | 'partner';
+export type UserRole =
+  | 'guest'
+  | 'donor'
+  | 'admin'
+  | 'scholar'
+  | 'partner'
+  | 'volunteer_coordinator'
+  | 'blood_coordinator';
+
+export type CapabilityRole =
+  | 'volunteer'
+  | 'blood_donor'
+  | 'volunteer_coordinator'
+  | 'blood_coordinator'
+  | 'super_admin';
 
 export type GiftType = 'zakat' | 'donation';
 
@@ -26,6 +40,7 @@ export interface User {
   email: string;
   phone: string | null;
   role: UserRole;
+  capabilities?: CapabilityRole[];
   status: 'active' | 'locked';
   preferredLanguage: LanguageCode;
   createdAt: string;
@@ -242,5 +257,18 @@ export interface AIMessage {
   safetyFlag: string | null;
   citations?: { title: string; source: string }[];
   escalateToScholar?: boolean;
+  createdAt: string;
+}
+
+export interface AppNotification {
+  id: number;
+  userId: number;
+  category: 'volunteer' | 'blood' | 'system';
+  title: string;
+  message: string;
+  linkPath: string | null;
+  channel: 'in_app' | 'sms' | 'email';
+  status: 'unread' | 'read';
+  readAt: string | null;
   createdAt: string;
 }

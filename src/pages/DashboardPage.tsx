@@ -174,7 +174,7 @@ export function DashboardPage() {
     try {
       await downloadAuthenticatedPdf(
         `/api/v1/donor/donations/${donation.id}/pdf`,
-        `SmartZakat-Receipt-${receiptRef}.pdf`,
+        `Manobshetu-Receipt-${receiptRef}.pdf`,
       );
     } catch {
       setActionError(
@@ -193,7 +193,7 @@ export function DashboardPage() {
     try {
       await downloadAuthenticatedPdf(
         `/api/v1/donor/statements/yearly/${statementYear}/pdf`,
-        `SmartZakat-Statement-${statementYear}.pdf`,
+        `Manobshetu-Statement-${statementYear}.pdf`,
       );
     } catch {
       setActionError(
@@ -462,6 +462,26 @@ export function DashboardPage() {
             );
           })}
         </nav>
+
+        <div className="hidden lg:block pt-3 mt-2 border-t border-[#EFECE4] space-y-1">
+          <p className="px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-[#6B7971]">
+            {language === 'bn' ? 'অন্যান্য সেবা' : 'Community Services'}
+          </p>
+          <button
+            type="button"
+            onClick={() => navigate('/volunteers')}
+            className="w-full text-left px-3.5 py-2 rounded-xl text-sm font-medium text-[#4D5D54] hover:bg-[#F7F5F0] transition-colors cursor-pointer"
+          >
+            {language === 'bn' ? 'স্বেচ্ছাসেবক ড্যাশবোর্ড' : 'Volunteer Hub'}
+          </button>
+          <button
+            type="button"
+            onClick={() => navigate('/blood')}
+            className="w-full text-left px-3.5 py-2 rounded-xl text-sm font-medium text-[#4D5D54] hover:bg-[#F7F5F0] transition-colors cursor-pointer"
+          >
+            {language === 'bn' ? 'রক্তদান নেটওয়ার্ক' : 'Blood Donation Network'}
+          </button>
+        </div>
       </aside>
 
       {/* Main Content */}

@@ -4,6 +4,7 @@ import {
   clearSessionCookie,
   createSession,
   destroySession,
+  getUserCapabilities,
   requireAuth,
   setSessionCookie,
 } from '../../middleware/auth';
@@ -43,7 +44,10 @@ router.post('/register', authLimiter, (req, res) => {
     });
     const token = createSession(user.id);
     setSessionCookie(req, res, token);
-    res.status(201).json({ user, sessionToken: token });
+    res.status(201).json({
+      user: { ...user, capabilities: getUserCapabilities(user.id, user.role) },
+      sessionToken: token,
+    });
   } catch (err) {
     if (err instanceof AuthError) {
       res.status(err.statusCode).json({ error: { code: err.code, message: err.message } });
@@ -59,7 +63,10 @@ router.post('/login', authLimiter, (req, res) => {
     const user = authenticateWithPassword(String(identifier || ''), String(password || ''));
     const token = createSession(user.id);
     setSessionCookie(req, res, token);
-    res.json({ user, sessionToken: token });
+    res.json({
+      user: { ...user, capabilities: getUserCapabilities(user.id, user.role) },
+      sessionToken: token,
+    });
   } catch (err) {
     if (err instanceof AuthError) {
       res.status(err.statusCode).json({ error: { code: err.code, message: err.message } });
@@ -94,7 +101,10 @@ router.post('/otp/verify', authLimiter, (req, res) => {
     const user = verifyOtpLogin(String(phone || ''), String(code || ''));
     const token = createSession(user.id);
     setSessionCookie(req, res, token);
-    res.json({ user, sessionToken: token });
+    res.json({
+      user: { ...user, capabilities: getUserCapabilities(user.id, user.role) },
+      sessionToken: token,
+    });
   } catch (err) {
     if (err instanceof AuthError) {
       res.status(err.statusCode).json({ error: { code: err.code, message: err.message } });

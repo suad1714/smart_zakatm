@@ -185,8 +185,8 @@ export function AssistantPage() {
               <div className="bg-[#FAF8F4] border border-[#E6E2D8] rounded-xl p-5 text-xs text-[#43524A] space-y-2">
                 <p className="text-sm font-semibold text-[#1D2B24]">
                   {language === 'bn'
-                    ? 'যাকাত ও স্মার্ট যাকাত বিষয়ে প্রশ্ন করুন'
-                    : 'Ask a general question about Zakat or Smart Zakat'}
+                    ? 'যাকাত ও মানবসেতু বিষয়ে প্রশ্ন করুন'
+                    : 'Ask a general question about Zakat or মানবসেতু'}
                 </p>
                 <p className="leading-relaxed">
                   {language === 'bn'
@@ -213,7 +213,7 @@ export function AssistantPage() {
                     <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#2F5241]">
                       <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
                       <span>
-                        {language === 'bn' ? 'স্মার্ট যাকাত সহায়ক' : 'Smart Zakat Guide'}
+                        {language === 'bn' ? 'মানবসেতু সহায়ক' : 'মানবসেতু Guide'}
                       </span>
                     </div>
                   )}
