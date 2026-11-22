@@ -1693,12 +1693,76 @@ export function handleStaticApiRequest<T>(
       dayBuckets[idx] += r.amountBdt;
     }
     const uniqueDonors = new Set(succeeded.map((d) => d.userId));
+    const mappedCampaigns = store.campaigns.map((c) => ({
+      id: c.id,
+      title: c.title,
+      category: c.category,
+      goalBdt: c.goalBdt,
+      raisedBdt: c.raisedBdt,
+      isActive: c.isActive,
+      percentFunded: c.goalBdt > 0 ? Math.min(100, Math.round((c.raisedBdt / c.goalBdt) * 100)) : 0,
+    }));
+
+    const donorsMap = new Map<
+      number,
+      {
+        id: number;
+        name: string;
+        email: string;
+        phone: string | null;
+        donationCount: number;
+        zakatBdt: number;
+        sadaqahBdt: number;
+        totalBdt: number;
+        lastDonationAt: string;
+      }
+    >();
+    for (const d of succeeded) {
+      const u = store.users.find((x) => x.id === d.userId);
+      if (!u) continue;
+      const prev = donorsMap.get(u.id) ?? {
+        id: u.id,
+        name: u.name,
+        email: u.email,
+        phone: u.phone ?? null,
+        donationCount: 0,
+        zakatBdt: 0,
+        sadaqahBdt: 0,
+        totalBdt: 0,
+        lastDonationAt: d.date,
+      };
+      prev.donationCount += 1;
+      if (d.type === 'zakat') prev.zakatBdt += d.amountBdt;
+      else prev.sadaqahBdt += d.amountBdt;
+      prev.totalBdt += d.amountBdt;
+      if (d.date > prev.lastDonationAt) prev.lastDonationAt = d.date;
+      donorsMap.set(u.id, prev);
+    }
+
     return {
       metrics: {
         pendingVerification: pendingCases.length,
         readyToDisburseBdt: succeeded.reduce((s, d) => s + d.amountBdt, 0),
         activeCampaigns: store.campaigns.filter((c) => c.isActive).length,
         activeDonorsCount: uniqueDonors.size,
+      },
+      platformSummary: {
+        volunteers: {
+          total: 2,
+          approved: 1,
+          pendingVerification: 1,
+          openOpportunities: 3,
+          pendingApplications: 1,
+          pendingHourReviews: 1,
+        },
+        blood: {
+          totalDonors: 4,
+          verifiedDonors: 3,
+          pendingDonors: 1,
+          activeRequests: 1,
+          pendingReviewRequests: 0,
+          emergencyRequests: 1,
+        },
       },
       verificationQueue: pendingCases.map((p) => ({
         id: p.id,
@@ -1713,14 +1777,23 @@ export function handleStaticApiRequest<T>(
         totalBdt: dayBuckets.reduce((s, v) => s + v, 0),
         bars: dayLabels.map((label, i) => ({ label, amountBdt: dayBuckets[i] })),
       },
-      campaignWatch: store.campaigns.slice(0, 3).map((c) => ({
-        id: c.id,
-        title: c.title,
-        goalBdt: c.goalBdt,
-        raisedBdt: c.raisedBdt,
-        percentFunded: c.goalBdt > 0 ? Math.min(100, Math.round((c.raisedBdt / c.goalBdt) * 100)) : 0,
-      })),
-      recentAuditLogs: store.auditLogs.slice(0, 10),
+      campaignWatch: mappedCampaigns.filter((c) => c.isActive).slice(0, 3),
+      allCampaigns: mappedCampaigns,
+      disbursements: succeeded.map((d) => {
+        const u = store.users.find((x) => x.id === d.userId);
+        return {
+          id: d.id,
+          date: d.date,
+          type: d.type,
+          amountBdt: d.amountBdt,
+          paymentMethod: d.paymentMethod,
+          summaryLabel: d.summaryLabel,
+          donorName: d.anonymous ? 'Anonymous donor' : u?.name || 'Member',
+          receiptRef: d.receipt?.receiptRef || `TX-${d.id}`,
+        };
+      }),
+      donorsList: Array.from(donorsMap.values()),
+      recentAuditLogs: store.auditLogs.slice(0, 15),
       config: store.config,
     } as T;
   }

@@ -1,8 +1,10 @@
 import { Router } from 'express';
+import { serverConfig } from '../../config';
 import {
   AuthenticatedRequest,
   clearSessionCookie,
   createSession,
+  destroyAllUserSessions,
   destroySession,
   getUserCapabilities,
   requireAuth,
@@ -12,6 +14,7 @@ import { createRateLimiter } from '../../middleware/rateLimit';
 import {
   authenticateWithPassword,
   AuthError,
+  changeUserPassword,
   issueOtpCode,
   registerDonorAccount,
   resetPasswordWithOtp,
@@ -60,7 +63,11 @@ router.post('/register', authLimiter, (req, res) => {
 router.post('/login', authLimiter, (req, res) => {
   try {
     const { identifier, password } = req.body ?? {};
-    const user = authenticateWithPassword(String(identifier || ''), String(password || ''));
+    const user = authenticateWithPassword(
+      String(identifier || ''),
+      String(password || ''),
+      req.ip || req.socket.remoteAddress || 'unknown',
+    );
     const token = createSession(user.id);
     setSessionCookie(req, res, token);
     res.json({
@@ -80,12 +87,15 @@ router.post('/otp/send', authLimiter, (req, res) => {
   try {
     const { phone } = req.body ?? {};
     const otp = issueOtpCode(String(phone || ''), 'login');
-    res.json({
+    const responseBody: Record<string, unknown> = {
       sent: true,
-      sandbox: true,
+      sandbox: serverConfig.paymentMode === 'sandbox',
       expiresAt: otp.expiresAt,
-      sandboxCodeHint: otp.sandboxOtpPreview,
-    });
+    };
+    if (serverConfig.allowSandboxOtpPreview) {
+      responseBody.sandboxCodeHint = otp.sandboxOtpPreview;
+    }
+    res.json(responseBody);
   } catch (err) {
     if (err instanceof AuthError) {
       res.status(err.statusCode).json({ error: { code: err.code, message: err.message } });
@@ -118,12 +128,15 @@ router.post('/password/reset-request', authLimiter, (req, res) => {
   try {
     const { contact } = req.body ?? {};
     const otp = issueOtpCode(String(contact || ''), 'reset');
-    res.json({
+    const responseBody: Record<string, unknown> = {
       sent: true,
-      sandbox: true,
+      sandbox: serverConfig.paymentMode === 'sandbox',
       expiresAt: otp.expiresAt,
-      sandboxCodeHint: otp.sandboxOtpPreview,
-    });
+    };
+    if (serverConfig.allowSandboxOtpPreview) {
+      responseBody.sandboxCodeHint = otp.sandboxOtpPreview;
+    }
+    res.json(responseBody);
   } catch (err) {
     if (err instanceof AuthError) {
       res.status(err.statusCode).json({ error: { code: err.code, message: err.message } });
@@ -179,7 +192,7 @@ router.patch('/profile', requireAuth, (req: AuthenticatedRequest, res) => {
       name: String(name ?? ''),
       phone: phone !== undefined && phone !== null ? String(phone) : null,
     });
-    res.json({ user });
+    res.json({ user: { ...user, capabilities: getUserCapabilities(user.id, user.role) } });
   } catch (err) {
     if (err instanceof AuthError) {
       res.status(err.statusCode).json({ error: { code: err.code, message: err.message } });
@@ -187,6 +200,30 @@ router.patch('/profile', requireAuth, (req: AuthenticatedRequest, res) => {
     }
     res.status(500).json({ error: { code: 'SERVER_ERROR', message: 'Unable to update profile.' } });
   }
+});
+
+router.post('/change-password', requireAuth, authLimiter, (req: AuthenticatedRequest, res) => {
+  try {
+    const { currentPassword, newPassword } = req.body ?? {};
+    changeUserPassword(
+      req.user!.id,
+      String(currentPassword || ''),
+      String(newPassword || ''),
+      req.sessionToken,
+    );
+    res.json({ changed: true });
+  } catch (err) {
+    if (err instanceof AuthError) {
+      res.status(err.statusCode).json({ error: { code: err.code, message: err.message } });
+      return;
+    }
+    res.status(500).json({ error: { code: 'SERVER_ERROR', message: 'Unable to change password.' } });
+  }
+});
+
+router.post('/sessions/revoke-others', requireAuth, (req: AuthenticatedRequest, res) => {
+  const revokedCount = destroyAllUserSessions(req.user!.id, req.sessionToken);
+  res.json({ revokedCount });
 });
 
 export default router;

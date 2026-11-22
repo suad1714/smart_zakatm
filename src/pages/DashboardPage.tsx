@@ -1,5 +1,22 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Calendar, CheckCircle2, Download, ExternalLink, FileText, MessageSquare, Pause, Play, RefreshCw } from 'lucide-react';
+import {
+  ArrowRight,
+  Calendar,
+  CheckCircle2,
+  Download,
+  Droplets,
+  ExternalLink,
+  FileText,
+  HeartHandshake,
+  KeyRound,
+  LogOut,
+  MessageSquare,
+  Pause,
+  Play,
+  RefreshCw,
+  ShieldCheck,
+  Users,
+} from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { apiRequest, ApiError, downloadAuthenticatedPdf } from '../services/api';
 import {
@@ -9,21 +26,83 @@ import {
   PaymentMethod,
   SavedZakatCalculation,
 } from '../domain/types';
+import {
+  VolunteerApplication,
+  VolunteerAssignment,
+  VolunteerProfile,
+} from '../domain/volunteer';
+import {
+  BloodDonationRecord,
+  BloodDonorProfile,
+  BloodRequest,
+  DonorContactRequest,
+} from '../domain/blood';
 import { DonorDashboardMetrics } from '../domain/transactions';
 import { formatBdShortScale, formatBdt, formatDate, formatNumber } from '../i18n/formatters';
 import { DonorAccountNotice } from '../components/DonorAccountNotice';
 import { DonationImpactChart } from '../components/DonationImpactChart';
+import { ZakatHistoryPdfExportCard } from '../components/ZakatHistoryPdfExportCard';
 
 interface DashboardPayload {
   metrics: DonorDashboardMetrics;
   recentDonations: Donation[];
   impactDonations?: Donation[];
+  allDonations?: Donation[];
+  totalZakatAllTimeBdt?: number;
+  totalSadaqahAllTimeBdt?: number;
+  statusCounts?: {
+    verified: number;
+    pending: number;
+    failed: number;
+    refunded: number;
+  };
   autoPay: AutoPayPlan | null;
 }
 
-type SidebarTab = 'overview' | 'zakat' | 'donations' | 'autopay' | 'receipts' | 'settings';
+interface VolunteerDashSummary {
+  profile: VolunteerProfile | null;
+  stats: {
+    totalApplications: number;
+    pendingApplications: number;
+    upcomingAssignments: number;
+    completedActivities: number;
+    approvedHours: number;
+  };
+  applications: VolunteerApplication[];
+  assignments: VolunteerAssignment[];
+}
 
-const VALID_TABS: SidebarTab[] = ['overview', 'zakat', 'donations', 'autopay', 'receipts', 'settings'];
+interface BloodDashSummary {
+  profile: BloodDonorProfile | null;
+  stats: {
+    totalVerifiedDonations: number;
+    pendingRequests: number;
+    acceptedRequests: number;
+  };
+  incomingRequests: DonorContactRequest[];
+  donationHistory: BloodDonationRecord[];
+}
+
+type SidebarTab =
+  | 'overview'
+  | 'zakat'
+  | 'donations'
+  | 'volunteers'
+  | 'blood'
+  | 'autopay'
+  | 'receipts'
+  | 'settings';
+
+const VALID_TABS: SidebarTab[] = [
+  'overview',
+  'zakat',
+  'donations',
+  'volunteers',
+  'blood',
+  'autopay',
+  'receipts',
+  'settings',
+];
 
 function getInitialTab(): SidebarTab {
   const param = new URLSearchParams(window.location.search).get('tab');
@@ -33,11 +112,18 @@ function getInitialTab(): SidebarTab {
   return 'overview';
 }
 
+function formatStatusLabel(status: string): string {
+  return status.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
 export function DashboardPage() {
   const { user, authLoaded, language, setLanguage, setUser, t, navigate, setGivingDraft } = useApp();
   const [data, setData] = useState<DashboardPayload | null>(null);
   const [calculations, setCalculations] = useState<SavedZakatCalculation[]>([]);
   const [autoPayPlans, setAutoPayPlans] = useState<AutoPayPlan[]>([]);
+  const [volData, setVolData] = useState<VolunteerDashSummary | null>(null);
+  const [bloodData, setBloodData] = useState<BloodDashSummary | null>(null);
+  const [myBloodRequests, setMyBloodRequests] = useState<BloodRequest[]>([]);
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<SidebarTab>(getInitialTab);
 
@@ -63,6 +149,17 @@ export function DashboardPage() {
   const [profileMessage, setProfileMessage] = useState<string | null>(null);
   const [profileError, setProfileError] = useState<string | null>(null);
 
+  // Account security state (password change & session revocation)
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmNewPassword, setConfirmNewPassword] = useState('');
+  const [securityBusy, setSecurityBusy] = useState(false);
+  const [securityMessage, setSecurityMessage] = useState<string | null>(null);
+  const [securityError, setSecurityError] = useState<string | null>(null);
+
+  // Overview transaction status filter
+  const [overviewTxFilter, setOverviewTxFilter] = useState<'all' | 'succeeded' | 'pending' | 'failed' | 'refunded'>('all');
+
   useEffect(() => {
     if (user) {
       setProfileName(user.name);
@@ -82,7 +179,7 @@ export function DashboardPage() {
   const loadDashboardData = useCallback(async () => {
     setLoading(true);
     try {
-      const [dashRes, calcRes, apRes] = await Promise.all([
+      const [dashRes, calcRes, apRes, volRes, bloodRes, myReqRes] = await Promise.all([
         apiRequest<DashboardPayload>('/api/v1/donor/dashboard'),
         apiRequest<{ calculations: SavedZakatCalculation[] }>('/api/v1/donor/calculations').catch(() => ({
           calculations: [],
@@ -90,10 +187,18 @@ export function DashboardPage() {
         apiRequest<{ plans: AutoPayPlan[] }>('/api/v1/autopay').catch(() => ({
           plans: [],
         })),
+        apiRequest<VolunteerDashSummary>('/api/v1/volunteers/dashboard').catch(() => null),
+        apiRequest<BloodDashSummary>('/api/v1/blood/donor/dashboard').catch(() => null),
+        apiRequest<{ requests: BloodRequest[] }>('/api/v1/blood/requests/mine').catch(() => ({
+          requests: [],
+        })),
       ]);
       setData(dashRes);
       setCalculations(calcRes.calculations ?? []);
       setAutoPayPlans(apRes.plans ?? []);
+      setVolData(volRes);
+      setBloodData(bloodRes);
+      setMyBloodRequests(myReqRes.requests ?? []);
       const activePlan = (apRes.plans ?? []).find((p) => p.status !== 'cancelled') ?? apRes.plans?.[0];
       if (activePlan) {
         setApAmount(String(activePlan.amountBdt));
@@ -142,10 +247,24 @@ export function DashboardPage() {
   if (!user) return null;
   if (user.role !== 'donor') return <DonorAccountNotice redirectPath="/dashboard" />;
 
+  const pendingBloodIncoming = (bloodData?.incomingRequests ?? []).filter((r) => r.status === 'pending').length;
+  const volBadgeCount =
+    (volData?.stats.upcomingAssignments ?? 0) + (volData?.stats.pendingApplications ?? 0);
+
   const sidebarLinks: { id: SidebarTab; label: string; count?: number }[] = [
     { id: 'overview', label: t.dashboard.overview },
     { id: 'zakat', label: t.dashboard.zakat, count: zakatDonations.length || undefined },
     { id: 'donations', label: t.dashboard.donations, count: generalDonations.length || undefined },
+    {
+      id: 'volunteers',
+      label: language === 'bn' ? 'স্বেচ্ছাসেবা' : 'Volunteers',
+      count: volBadgeCount || undefined,
+    },
+    {
+      id: 'blood',
+      label: language === 'bn' ? 'রক্তদান নেটওয়ার্ক' : 'Blood Network',
+      count: pendingBloodIncoming || undefined,
+    },
     { id: 'autopay', label: t.dashboard.autoPay },
     { id: 'receipts', label: t.dashboard.receipts, count: allDonations.length || undefined },
     { id: 'settings', label: t.dashboard.settings },
@@ -165,6 +284,74 @@ export function DashboardPage() {
     const amount = Math.max(100, overrideAmount ?? (remainingZakat || zakatDue || 12500));
     setGivingDraft({ type: 'zakat', amountBdt: amount, label: 'Zakat payment' });
     navigate('/pay');
+  };
+
+  const handleRetryDonation = (donation: Donation) => {
+    setGivingDraft({
+      type: donation.type,
+      amountBdt: Math.max(100, donation.amountBdt),
+      label: donation.summaryLabel || (donation.type === 'zakat' ? 'Zakat payment' : 'General donation'),
+    });
+    navigate('/pay');
+  };
+
+  const handleChangePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSecurityMessage(null);
+    setSecurityError(null);
+    if (newPassword.length < 8) {
+      setSecurityError(
+        language === 'bn'
+          ? 'নতুন পাসওয়ার্ড কমপক্ষে ৮ অক্ষরের হতে হবে।'
+          : 'New password must be at least 8 characters long.',
+      );
+      return;
+    }
+    if (newPassword !== confirmNewPassword) {
+      setSecurityError(
+        language === 'bn' ? 'নতুন পাসওয়ার্ড দুটি মেলেনি।' : 'New password confirmation does not match.',
+      );
+      return;
+    }
+    setSecurityBusy(true);
+    try {
+      await apiRequest('/api/v1/auth/change-password', {
+        method: 'POST',
+        body: JSON.stringify({ currentPassword, newPassword }),
+      });
+      setCurrentPassword('');
+      setNewPassword('');
+      setConfirmNewPassword('');
+      setSecurityMessage(
+        language === 'bn'
+          ? 'পাসওয়ার্ড সফলভাবে পরিবর্তিত হয়েছে এবং অন্যান্য ডিভাইসের সেশন বন্ধ করা হয়েছে।'
+          : 'Password updated successfully. All other signed-in devices were signed out.',
+      );
+    } catch (err) {
+      setSecurityError(err instanceof ApiError ? err.message : 'Unable to update password.');
+    } finally {
+      setSecurityBusy(false);
+    }
+  };
+
+  const handleRevokeOtherSessions = async () => {
+    setSecurityMessage(null);
+    setSecurityError(null);
+    setSecurityBusy(true);
+    try {
+      const res = await apiRequest<{ revokedCount: number }>('/api/v1/auth/sessions/revoke-others', {
+        method: 'POST',
+      });
+      setSecurityMessage(
+        language === 'bn'
+          ? `অন্যান্য ${res.revokedCount}টি সেশন সফলভাবে বন্ধ করা হয়েছে।`
+          : `Signed out ${res.revokedCount} other active session(s). Your current session remains active.`,
+      );
+    } catch (err) {
+      setSecurityError(err instanceof ApiError ? err.message : 'Unable to revoke other sessions.');
+    } finally {
+      setSecurityBusy(false);
+    }
   };
 
   const handleDownloadReceiptPdf = async (donation: Donation) => {
@@ -465,21 +652,28 @@ export function DashboardPage() {
 
         <div className="hidden lg:block pt-3 mt-2 border-t border-[#EFECE4] space-y-1">
           <p className="px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-[#6B7971]">
-            {language === 'bn' ? 'অন্যান্য সেবা' : 'Community Services'}
+            {language === 'bn' ? 'দ্রুত লিংক' : 'Quick Workspaces'}
           </p>
+          <button
+            type="button"
+            onClick={() => navigate('/calculator')}
+            className="w-full text-left px-3.5 py-2 rounded-xl text-sm font-medium text-[#4D5D54] hover:bg-[#F7F5F0] transition-colors cursor-pointer"
+          >
+            {language === 'bn' ? 'যাকাত ক্যালকুলেটর' : 'Zakat Calculator'}
+          </button>
           <button
             type="button"
             onClick={() => navigate('/volunteers')}
             className="w-full text-left px-3.5 py-2 rounded-xl text-sm font-medium text-[#4D5D54] hover:bg-[#F7F5F0] transition-colors cursor-pointer"
           >
-            {language === 'bn' ? 'স্বেচ্ছাসেবক ড্যাশবোর্ড' : 'Volunteer Hub'}
+            {language === 'bn' ? 'স্বেচ্ছাসেবক কার্যক্রম' : 'Volunteer Opportunities'}
           </button>
           <button
             type="button"
             onClick={() => navigate('/blood')}
             className="w-full text-left px-3.5 py-2 rounded-xl text-sm font-medium text-[#4D5D54] hover:bg-[#F7F5F0] transition-colors cursor-pointer"
           >
-            {language === 'bn' ? 'রক্তদান নেটওয়ার্ক' : 'Blood Donation Network'}
+            {language === 'bn' ? 'রক্তদাতা অনুসন্ধান' : 'Find Blood Donors'}
           </button>
         </div>
       </aside>
@@ -556,6 +750,13 @@ export function DashboardPage() {
                 </div>
               </div>
             </div>
+
+            {/* Personal Financial Tracking PDF Export */}
+            <ZakatHistoryPdfExportCard
+              donations={allDonations}
+              latestCalculation={calculations[0] ?? null}
+              language={language}
+            />
 
             {/* Verified Zakat Contributions */}
             <div className="bg-white border border-[#E6E2D8] rounded-2xl p-6 space-y-4">
@@ -741,6 +942,259 @@ export function DashboardPage() {
                 )
               )}
             </div>
+          </div>
+        ) : activeTab === 'volunteers' ? (
+          <div className="space-y-6">
+            <div className="bg-[#EAF0EC] border border-[#DCE5DE] rounded-2xl p-6 flex flex-wrap items-center justify-between gap-4">
+              <div className="space-y-1">
+                <div className="flex items-center gap-2 text-[#2F5241]">
+                  <Users className="w-4 h-4" aria-hidden="true" />
+                  <h2 className="text-base font-semibold text-[#1D2B24]">
+                    {language === 'bn' ? 'স্বেচ্ছাসেবক প্রোফাইল ও কার্যক্রম' : 'Volunteer Profile & Missions'}
+                  </h2>
+                </div>
+                <p className="text-xs text-[#43524A]">
+                  {volData?.profile
+                    ? `${volData.profile.volunteerCode} · ${volData.profile.district} (${formatStatusLabel(volData.profile.status)})`
+                    : language === 'bn'
+                      ? 'আপনি এখনো স্বেচ্ছাসেবক হিসেবে নিবন্ধন করেননি।'
+                      : 'You have not registered a volunteer profile yet.'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => navigate('/volunteers')}
+                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#2F5241] text-white text-xs font-semibold hover:bg-[#244032] cursor-pointer"
+              >
+                <span>
+                  {volData?.profile
+                    ? language === 'bn'
+                      ? 'পূর্ণ স্বেচ্ছাসেবক পোর্টাল খুলুন'
+                      : 'Open Full Volunteer Hub'
+                    : language === 'bn'
+                      ? 'স্বেচ্ছাসেবক হিসেবে নিবন্ধন করুন'
+                      : 'Register as Volunteer'}
+                </span>
+                <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+            </div>
+
+            {volData?.profile ? (
+              <>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  <div className="bg-white border border-[#E6E2D8] rounded-2xl p-5">
+                    <p className="text-xs text-[#5C6B62]">
+                      {language === 'bn' ? 'আসন্ন দায়িত্ব' : 'Upcoming assignments'}
+                    </p>
+                    <p className="text-2xl font-bold text-[#1D2B24] mt-1 tabular-nums">
+                      {formatNumber(volData.stats.upcomingAssignments, language)}
+                    </p>
+                  </div>
+                  <div className="bg-white border border-[#E6E2D8] rounded-2xl p-5">
+                    <p className="text-xs text-[#5C6B62]">
+                      {language === 'bn' ? 'অনুমোদিত কর্মঘণ্টা' : 'Approved hours'}
+                    </p>
+                    <p className="text-2xl font-bold text-[#2F5241] mt-1 tabular-nums">
+                      {volData.stats.approvedHours.toFixed(1)}h
+                    </p>
+                  </div>
+                  <div className="bg-white border border-[#E6E2D8] rounded-2xl p-5">
+                    <p className="text-xs text-[#5C6B62]">
+                      {language === 'bn' ? 'মোট আবেদন' : 'Total applications'}
+                    </p>
+                    <p className="text-2xl font-bold text-[#1D2B24] mt-1 tabular-nums">
+                      {formatNumber(volData.stats.totalApplications, language)}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="bg-white border border-[#E6E2D8] rounded-2xl p-6 space-y-4">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-base font-semibold text-[#1D2B24]">
+                      {language === 'bn' ? 'নির্ধারিত স্বেচ্ছাসেবক দায়িত্ব' : 'Assigned volunteer tasks'}
+                    </h3>
+                    <button
+                      type="button"
+                      onClick={() => navigate('/volunteers')}
+                      className="text-xs font-semibold text-[#2F5241] hover:underline cursor-pointer"
+                    >
+                      {language === 'bn' ? 'চেক-ইন ও উপস্থিতি পরিচালনা' : 'Check-in & attendance'}
+                    </button>
+                  </div>
+                  {volData.assignments.length === 0 ? (
+                    <p className="text-sm text-[#5C6B62] py-3">
+                      {language === 'bn'
+                        ? 'বর্তমানে কোনো নির্ধারিত দায়িত্ব নেই। নতুন কার্যক্রমে আবেদন করুন।'
+                        : 'No active task assignments yet. Browse published opportunities to apply.'}
+                    </p>
+                  ) : (
+                    <div className="divide-y divide-[#EFECE4]">
+                      {volData.assignments.map((a) => (
+                        <div key={a.id} className="py-3.5 flex flex-wrap items-center justify-between gap-3 text-sm">
+                          <div>
+                            <p className="font-semibold text-[#1D2B24]">{a.opportunityTitle || `Event #${a.opportunityId}`}</p>
+                            <p className="text-xs text-[#5C6B62] mt-0.5">
+                              {a.teamName} · {a.eventDate || ''} {a.startTime ? `(${a.startTime}–${a.endTime})` : ''} · {a.location || ''}
+                            </p>
+                          </div>
+                          <span className="text-xs font-semibold px-2.5 py-1 rounded-md bg-[#EAF0EC] text-[#2F5241]">
+                            {a.teamName}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </>
+            ) : (
+              <div className="bg-white border border-[#E6E2D8] rounded-2xl p-8 text-center space-y-3">
+                <p className="text-sm text-[#5C6B62]">
+                  {language === 'bn'
+                    ? 'ত্রাণ বিতরণ, মেডিকেল ক্যাম্প এবং কমিউনিটি সেবায় যুক্ত হতে স্বেচ্ছাসেবক প্রোফাইল তৈরি করুন।'
+                    : 'Create your volunteer profile to join food relief, medical camps, and community drives across Bangladesh.'}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => navigate('/volunteers')}
+                  className="px-5 py-2.5 rounded-xl bg-[#2F5241] text-white text-xs font-semibold hover:bg-[#244032] cursor-pointer"
+                >
+                  {language === 'bn' ? 'স্বেচ্ছাসেবক পোর্টালে যান' : 'Go to Volunteer Portal'}
+                </button>
+              </div>
+            )}
+          </div>
+        ) : activeTab === 'blood' ? (
+          <div className="space-y-6">
+            <div className="bg-[#FBECEB]/70 border border-[#F2D3D0] rounded-2xl p-6 flex flex-wrap items-center justify-between gap-4">
+              <div className="space-y-1">
+                <div className="flex items-center gap-2 text-[#9E2A2B]">
+                  <Droplets className="w-4 h-4" aria-hidden="true" />
+                  <h2 className="text-base font-semibold text-[#1D2B24]">
+                    {language === 'bn' ? 'রক্তদাতা প্রোফাইল ও অনুরোধ' : 'Blood Donor Profile & Requests'}
+                  </h2>
+                </div>
+                <p className="text-xs text-[#554140]">
+                  {bloodData?.profile
+                    ? `${bloodData.profile.bloodGroup} · ${bloodData.profile.donorCode} · ${bloodData.profile.district} (${formatStatusLabel(bloodData.profile.verificationStatus)})`
+                    : language === 'bn'
+                      ? 'আপনি এখনো রক্তদাতা হিসেবে নিবন্ধন করেননি।'
+                      : 'You have not registered as a blood donor yet.'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => navigate('/blood')}
+                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#9E2A2B] text-white text-xs font-semibold hover:bg-[#822021] cursor-pointer"
+              >
+                <span>
+                  {language === 'bn' ? 'রক্তদান নেটওয়ার্ক খুলুন' : 'Open Blood Donation Network'}
+                </span>
+                <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+            </div>
+
+            {bloodData?.profile && (
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div className="bg-white border border-[#E6E2D8] rounded-2xl p-5">
+                  <p className="text-xs text-[#5C6B62]">
+                    {language === 'bn' ? 'রক্তের গ্রুপ ও যোগ্যতা' : 'Blood group & eligibility'}
+                  </p>
+                  <p className="text-2xl font-bold text-[#9E2A2B] mt-1">
+                    {bloodData.profile.bloodGroup}
+                  </p>
+                  <p className="text-xs text-[#5C6B62] mt-1">
+                    {(bloodData.profile.intervalGuidance?.eligibleByInterval ?? true)
+                      ? language === 'bn'
+                        ? 'বর্তমানে রক্তদানের উপযুক্ত'
+                        : 'Eligible to donate now'
+                      : language === 'bn'
+                        ? `নিরাপদ বিরতি: ${bloodData.profile.intervalGuidance?.daysRemaining ?? 0} দিন বাকি`
+                        : `90-day cooldown (${bloodData.profile.intervalGuidance?.daysRemaining ?? 0}d left)`}
+                  </p>
+                </div>
+                <div className="bg-white border border-[#E6E2D8] rounded-2xl p-5">
+                  <p className="text-xs text-[#5C6B62]">
+                    {language === 'bn' ? 'অপেক্ষমাণ রক্তের অনুরোধ' : 'Pending incoming requests'}
+                  </p>
+                  <p className="text-2xl font-bold text-[#1D2B24] mt-1 tabular-nums">
+                    {formatNumber(pendingBloodIncoming, language)}
+                  </p>
+                </div>
+                <div className="bg-white border border-[#E6E2D8] rounded-2xl p-5">
+                  <p className="text-xs text-[#5C6B62]">
+                    {language === 'bn' ? 'যাচাইকৃত মোট রক্তদান' : 'Verified blood donations'}
+                  </p>
+                  <p className="text-2xl font-bold text-[#2F5241] mt-1 tabular-nums">
+                    {formatNumber(bloodData.stats.totalVerifiedDonations, language)}
+                  </p>
+                </div>
+              </div>
+            )}
+
+            <div className="bg-white border border-[#E6E2D8] rounded-2xl p-6 space-y-4">
+              <div className="flex items-center justify-between">
+                <h3 className="text-base font-semibold text-[#1D2B24]">
+                  {language === 'bn' ? 'আগত রক্তদানের অনুরোধ (সম্মতি-সুরক্ষিত)' : 'Incoming donor requests (consent-protected)'}
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => navigate('/blood')}
+                  className="text-xs font-semibold text-[#9E2A2B] hover:underline cursor-pointer"
+                >
+                  {language === 'bn' ? 'অনুরোধে সাড়া দিন' : 'Respond in Blood Hub'}
+                </button>
+              </div>
+              {(bloodData?.incomingRequests ?? []).length === 0 ? (
+                <p className="text-sm text-[#5C6B62] py-2">
+                  {language === 'bn'
+                    ? 'বর্তমানে কোনো আগত রক্তদানের অনুরোধ নেই।'
+                    : 'No incoming blood contact requests at this time.'}
+                </p>
+              ) : (
+                <div className="divide-y divide-[#EFECE4]">
+                  {(bloodData?.incomingRequests ?? []).map((req) => (
+                    <div key={req.id} className="py-3.5 flex flex-wrap items-center justify-between gap-3 text-sm">
+                      <div>
+                        <p className="font-semibold text-[#1D2B24]">
+                          {req.requestCode || `REQ #${req.bloodRequestId}`} · {req.hospitalName || 'Hospital'} ({req.bloodGroup || ''})
+                        </p>
+                        <p className="text-xs text-[#5C6B62] mt-0.5">
+                          {req.requesterNote || 'Urgent blood assistance requested'}
+                        </p>
+                      </div>
+                      <span className="text-xs font-semibold px-2.5 py-1 rounded-md bg-[#F4EBDD] text-[#6B4E21]">
+                        {formatStatusLabel(req.status)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {myBloodRequests.length > 0 && (
+              <div className="bg-white border border-[#E6E2D8] rounded-2xl p-6 space-y-3">
+                <h3 className="text-base font-semibold text-[#1D2B24]">
+                  {language === 'bn' ? 'আমার রক্তের অনুরোধসমূহ' : 'My submitted blood requests'}
+                </h3>
+                <div className="divide-y divide-[#EFECE4]">
+                  {myBloodRequests.map((r) => (
+                    <div key={r.id} className="py-3 flex flex-wrap items-center justify-between gap-3 text-sm">
+                      <div>
+                        <p className="font-semibold text-[#1D2B24]">
+                          {r.requestCode} · {r.bloodGroup} ({r.unitsConfirmed}/{r.unitsNeeded} units)
+                        </p>
+                        <p className="text-xs text-[#5C6B62]">
+                          {r.hospitalName}, {r.district}
+                        </p>
+                      </div>
+                      <span className="text-xs font-semibold px-2.5 py-1 rounded-md bg-[#EAF0EC] text-[#2F5241]">
+                        {formatStatusLabel(r.status)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         ) : activeTab === 'autopay' ? (
           <div className="space-y-6">
@@ -955,8 +1409,15 @@ export function DashboardPage() {
           </div>
         ) : activeTab === 'receipts' ? (
           <div className="space-y-6">
+            {/* Comprehensive Zakat Payment History PDF Summary */}
+            <ZakatHistoryPdfExportCard
+              donations={allDonations}
+              latestCalculation={calculations[0] ?? null}
+              language={language}
+            />
+
             {/* Yearly Zakat Statement Card */}
-            <div className="bg-[#EAF0EC] border border-[#DCE5DE] rounded-2xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="bg-white border border-[#E6E2D8] rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div className="space-y-1">
                 <div className="flex items-center gap-2 text-[#2F5241]">
                   <FileText className="w-4 h-4" aria-hidden="true" />
@@ -1156,40 +1617,244 @@ export function DashboardPage() {
                 </button>
               </div>
             </form>
+
+            {/* Account Security: Password Change & Session Controls */}
+            <div className="bg-white border border-[#E6E2D8] rounded-2xl p-6 space-y-5">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <div className="flex items-center gap-2 text-[#2F5241]">
+                    <ShieldCheck className="w-4 h-4" aria-hidden="true" />
+                    <h2 className="text-lg font-semibold text-[#1D2B24]">
+                      {language === 'bn' ? 'অ্যাকাউন্ট নিরাপত্তা' : 'Account Security'}
+                    </h2>
+                  </div>
+                  <p className="text-xs text-[#5C6B62] mt-0.5">
+                    {language === 'bn'
+                      ? 'নিয়মিত পাসওয়ার্ড পরিবর্তন করুন এবং অপরিচিত ডিভাইস থেকে লগ আউট করুন।'
+                      : 'Update your password or sign out all other active devices.'}
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={securityBusy}
+                  onClick={handleRevokeOtherSessions}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#DDD8CC] bg-[#FAF8F4] text-xs font-semibold text-[#1D2B24] hover:bg-[#EFECE4] disabled:opacity-60 cursor-pointer"
+                >
+                  <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>
+                    {language === 'bn' ? 'অন্য সব ডিভাইস সাইন আউট' : 'Sign out other devices'}
+                  </span>
+                </button>
+              </div>
+
+              {securityMessage && (
+                <div role="status" className="flex items-center gap-2 p-3 rounded-xl bg-[#EAF0EC] border border-[#C6D8CC] text-xs font-medium text-[#2F5241]">
+                  <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>{securityMessage}</span>
+                </div>
+              )}
+              {securityError && (
+                <div role="alert" className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-800">
+                  {securityError}
+                </div>
+              )}
+
+              <form onSubmit={handleChangePassword} className="grid grid-cols-1 sm:grid-cols-3 gap-4 items-end">
+                <div>
+                  <label htmlFor="sec-current-pw" className="block text-xs font-semibold text-[#3C4B42] mb-1.5">
+                    {language === 'bn' ? 'বর্তমান পাসওয়ার্ড' : 'Current password'}
+                  </label>
+                  <input
+                    id="sec-current-pw"
+                    type="password"
+                    required
+                    value={currentPassword}
+                    onChange={(e) => setCurrentPassword(e.target.value)}
+                    autoComplete="current-password"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#DDD8CC] bg-[#FAF8F4] text-sm focus:outline-none focus:ring-2 focus:ring-[#2F5241]"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="sec-new-pw" className="block text-xs font-semibold text-[#3C4B42] mb-1.5">
+                    {language === 'bn' ? 'নতুন পাসওয়ার্ড (কমপক্ষে ৮ অক্ষর)' : 'New password (min 8 chars)'}
+                  </label>
+                  <input
+                    id="sec-new-pw"
+                    type="password"
+                    required
+                    minLength={8}
+                    value={newPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                    autoComplete="new-password"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#DDD8CC] bg-[#FAF8F4] text-sm focus:outline-none focus:ring-2 focus:ring-[#2F5241]"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="sec-confirm-pw" className="block text-xs font-semibold text-[#3C4B42] mb-1.5">
+                    {language === 'bn' ? 'নতুন পাসওয়ার্ড নিশ্চিত করুন' : 'Confirm new password'}
+                  </label>
+                  <input
+                    id="sec-confirm-pw"
+                    type="password"
+                    required
+                    minLength={8}
+                    value={confirmNewPassword}
+                    onChange={(e) => setConfirmNewPassword(e.target.value)}
+                    autoComplete="new-password"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#DDD8CC] bg-[#FAF8F4] text-sm focus:outline-none focus:ring-2 focus:ring-[#2F5241]"
+                  />
+                </div>
+                <div className="sm:col-span-3 flex justify-end">
+                  <button
+                    type="submit"
+                    disabled={securityBusy}
+                    className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#2F5241] text-white text-xs font-semibold hover:bg-[#244032] disabled:opacity-60 cursor-pointer"
+                  >
+                    <KeyRound className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>{language === 'bn' ? 'পাসওয়ার্ড হালনাগাদ করুন' : 'Update Password'}</span>
+                  </button>
+                </div>
+              </form>
+            </div>
           </div>
         ) : (
           <>
-            {/* 3 KPI Cards */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-              <div className="bg-white border border-[#E6E2D8] rounded-2xl p-5">
-                <p className="text-xs text-[#5C6B62]">{t.dashboard.zakatDueLabel}</p>
-                <p className="text-2xl font-bold text-[#1D2B24] mt-1 tabular-nums">
-                  {formatBdt(zakatDue, language)}
-                </p>
-                {formatBdShortScale(zakatDue, language) && (
-                  <p className="text-[11px] text-[#5C6B62] mt-0.5 tabular-nums">
-                    {formatBdShortScale(zakatDue, language)}
-                  </p>
-                )}
-              </div>
-              <div className="bg-white border border-[#E6E2D8] rounded-2xl p-5">
-                <p className="text-xs text-[#5C6B62]">{t.dashboard.totalGivenLabel}</p>
-                <p className="text-2xl font-bold text-[#1D2B24] mt-1 tabular-nums">
+            {/* Unified 3-Pillar Member Summary Cards (Zakat, Volunteers, Blood Network) */}
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <button
+                type="button"
+                onClick={() => selectTab('zakat')}
+                className="text-left bg-white border border-[#E6E2D8] hover:border-[#2F5241]/50 rounded-2xl p-5 transition-colors cursor-pointer space-y-2"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-[#2F5241]">
+                    {language === 'bn' ? 'যাকাত ও দান' : 'Zakat & Donations'}
+                  </span>
+                  <HeartHandshake className="w-4 h-4 text-[#2F5241]" aria-hidden="true" />
+                </div>
+                <p className="text-2xl font-bold text-[#1D2B24] tabular-nums">
                   {formatBdt(metrics?.lifetimeGivingBdt ?? 0, language)}
                 </p>
-                {formatBdShortScale(metrics?.lifetimeGivingBdt ?? 0, language) && (
-                  <p className="text-[11px] text-[#5C6B62] mt-0.5 tabular-nums">
-                    {formatBdShortScale(metrics?.lifetimeGivingBdt ?? 0, language)}
-                  </p>
+                <p className="text-xs text-[#5C6B62] tabular-nums">
+                  {language === 'bn'
+                    ? `প্রদেয় যাকাত: ${formatBdt(zakatDue, language)} · ${formatNumber(metrics?.peopleHelped ?? 0, language)} জন সহায়তাপ্রাপ্ত`
+                    : `Zakat due: ${formatBdt(zakatDue, language)} · ${formatNumber(metrics?.peopleHelped ?? 0, language)} helped`}
+                </p>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => selectTab('volunteers')}
+                className="text-left bg-white border border-[#E6E2D8] hover:border-[#2F5241]/50 rounded-2xl p-5 transition-colors cursor-pointer space-y-2"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-[#2F5241]">
+                    {language === 'bn' ? 'স্বেচ্ছাসেবক কার্যক্রম' : 'Volunteer Status'}
+                  </span>
+                  <Users className="w-4 h-4 text-[#2F5241]" aria-hidden="true" />
+                </div>
+                <p className="text-2xl font-bold text-[#1D2B24] tabular-nums">
+                  {volData?.profile
+                    ? `${volData.stats.approvedHours.toFixed(1)}h`
+                    : language === 'bn'
+                      ? 'নিবন্ধিত নয়'
+                      : 'Not joined'}
+                </p>
+                <p className="text-xs text-[#5C6B62]">
+                  {volData?.profile
+                    ? language === 'bn'
+                      ? `${volData.profile.volunteerCode} · ${formatNumber(volData.stats.upcomingAssignments, language)}টি আসন্ন দায়িত্ব`
+                      : `${volData.profile.volunteerCode} · ${formatNumber(volData.stats.upcomingAssignments, language)} upcoming · ${formatStatusLabel(volData.profile.status)}`
+                    : language === 'bn'
+                      ? 'ত্রাণ ও সামাজিক কাজে যোগ দিতে নিবন্ধন করুন'
+                      : 'Join verified community relief drives'}
+                </p>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => selectTab('blood')}
+                className="text-left bg-white border border-[#E6E2D8] hover:border-[#9E2A2B]/50 rounded-2xl p-5 transition-colors cursor-pointer space-y-2"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-[#9E2A2B]">
+                    {language === 'bn' ? 'রক্তদান নেটওয়ার্ক' : 'Blood Donor Status'}
+                  </span>
+                  <Droplets className="w-4 h-4 text-[#9E2A2B]" aria-hidden="true" />
+                </div>
+                <p className="text-2xl font-bold text-[#1D2B24]">
+                  {bloodData?.profile
+                    ? bloodData.profile.bloodGroup
+                    : language === 'bn'
+                      ? 'নিবন্ধিত নয়'
+                      : 'Not joined'}
+                </p>
+                <p className="text-xs text-[#5C6B62]">
+                  {bloodData?.profile
+                    ? pendingBloodIncoming > 0
+                      ? language === 'bn'
+                        ? `${formatNumber(pendingBloodIncoming, language)}টি নতুন রক্তের অনুরোধ অপেক্ষমাণ`
+                        : `${formatNumber(pendingBloodIncoming, language)} pending request${pendingBloodIncoming === 1 ? '' : 's'} awaiting response`
+                      : (bloodData.profile.intervalGuidance?.eligibleByInterval ?? true)
+                        ? language === 'bn'
+                          ? `${bloodData.profile.donorCode} · রক্তদানের উপযুক্ত`
+                          : `${bloodData.profile.donorCode} · Eligible to donate`
+                        : language === 'bn'
+                          ? `${bloodData.profile.donorCode} · বিরতিতে আছেন`
+                          : `${bloodData.profile.donorCode} · Cooldown active`
+                    : language === 'bn'
+                      ? 'নিরাপদ রক্তদাতা হিসেবে নিবন্ধন করুন'
+                      : 'Register as a consent-safe blood donor'}
+                </p>
+              </button>
+            </div>
+
+            {/* Actionable Volunteer & Blood Highlights when present */}
+            {(pendingBloodIncoming > 0 || (volData?.assignments?.length ?? 0) > 0) && (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {pendingBloodIncoming > 0 && (
+                  <div className="bg-[#FBECEB]/75 border border-[#F0CDCA] rounded-2xl p-5 flex items-center justify-between gap-4">
+                    <div>
+                      <p className="text-xs font-semibold uppercase tracking-wider text-[#9E2A2B]">
+                        {language === 'bn' ? 'জরুরি রক্তের অনুরোধ' : 'Action needed · Blood Network'}
+                      </p>
+                      <p className="text-sm font-semibold text-[#1D2B24] mt-1">
+                        {language === 'bn'
+                          ? `আপনার কাছে ${formatNumber(pendingBloodIncoming, language)}টি রক্তদানের অনুরোধ এসেছে`
+                          : `${formatNumber(pendingBloodIncoming, language)} incoming blood request${pendingBloodIncoming === 1 ? '' : 's'} waiting for your consent`}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => navigate('/blood')}
+                      className="px-3.5 py-2 rounded-xl bg-[#9E2A2B] text-white text-xs font-semibold hover:bg-[#822021] shrink-0 cursor-pointer"
+                    >
+                      {language === 'bn' ? 'সাড়া দিন' : 'Respond'}
+                    </button>
+                  </div>
+                )}
+                {(volData?.assignments?.length ?? 0) > 0 && (
+                  <div className="bg-[#EAF0EC] border border-[#DCE5DE] rounded-2xl p-5 flex items-center justify-between gap-4">
+                    <div>
+                      <p className="text-xs font-semibold uppercase tracking-wider text-[#2F5241]">
+                        {language === 'bn' ? 'নির্ধারিত স্বেচ্ছাসেবক দায়িত্ব' : 'Active Volunteer Assignment'}
+                      </p>
+                      <p className="text-sm font-semibold text-[#1D2B24] mt-1">
+                        {volData!.assignments[0].opportunityTitle || volData!.assignments[0].teamName}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => navigate('/volunteers')}
+                      className="px-3.5 py-2 rounded-xl bg-[#2F5241] text-white text-xs font-semibold hover:bg-[#244032] shrink-0 cursor-pointer"
+                    >
+                      {language === 'bn' ? 'বিস্তারিত' : 'Open'}
+                    </button>
+                  </div>
                 )}
               </div>
-              <div className="bg-white border border-[#E6E2D8] rounded-2xl p-5">
-                <p className="text-xs text-[#5C6B62]">{t.dashboard.peopleHelpedLabel}</p>
-                <p className="text-2xl font-bold text-[#1D2B24] mt-1 tabular-nums">
-                  {formatNumber(metrics?.peopleHelped ?? 0, language)}
-                </p>
-              </div>
-            </div>
+            )}
 
             {/* Zakat Progress + Auto-Pay Row */}
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
@@ -1314,20 +1979,49 @@ export function DashboardPage() {
               </div>
             </div>
 
-            {/* Recent Donations */}
+            {/* Recent & Status-Filterable Transactions */}
             <div className="bg-white border border-[#E6E2D8] rounded-2xl p-6 space-y-4">
-              <div className="flex items-center justify-between">
-                <h2 className="text-base font-semibold text-[#1D2B24]">
-                  {t.dashboard.recentDonations}
-                </h2>
-                <div className="flex items-center gap-4">
-                  <button
-                    type="button"
-                    onClick={() => selectTab('receipts')}
-                    className="text-xs font-semibold text-[#2F5241] hover:underline cursor-pointer"
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-base font-semibold text-[#1D2B24]">
+                    {t.dashboard.recentDonations}
+                  </h2>
+                  <p className="text-xs text-[#5C6B62] mt-0.5 tabular-nums">
+                    {language === 'bn'
+                      ? `যাকাত: ${formatBdt(data?.totalZakatAllTimeBdt ?? 0, language)} · সদকা: ${formatBdt(data?.totalSadaqahAllTimeBdt ?? totalSadaqahBdt, language)}`
+                      : `All-time Zakat: ${formatBdt(data?.totalZakatAllTimeBdt ?? 0, language)} · Sadaqah: ${formatBdt(data?.totalSadaqahAllTimeBdt ?? totalSadaqahBdt, language)}`}
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-3">
+                  <div
+                    role="group"
+                    aria-label="Filter recent transactions by status"
+                    className="inline-flex items-center p-1 rounded-xl bg-[#F3F0E8] border border-[#E6E2D8]"
                   >
-                    {t.dashboard.receipts}
-                  </button>
+                    {(
+                      [
+                        { id: 'all', label: language === 'bn' ? 'সকল' : 'All' },
+                        { id: 'succeeded', label: language === 'bn' ? 'যাচাইকৃত' : 'Verified' },
+                        { id: 'pending', label: language === 'bn' ? 'অপেক্ষমাণ' : 'Pending' },
+                        { id: 'failed', label: language === 'bn' ? 'ব্যর্থ' : 'Failed' },
+                        { id: 'refunded', label: language === 'bn' ? 'রিফান্ড' : 'Refunded' },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setOverviewTxFilter(opt.id)}
+                        aria-pressed={overviewTxFilter === opt.id}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer ${
+                          overviewTxFilter === opt.id
+                            ? 'bg-white text-[#1D2B24] shadow-xs'
+                            : 'text-[#55645C] hover:text-[#1D2B24]'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
                   <button
                     type="button"
                     onClick={() => navigate('/history')}
@@ -1338,40 +2032,91 @@ export function DashboardPage() {
                 </div>
               </div>
 
-              {(data?.recentDonations ?? []).length === 0 ? (
-                <p className="text-sm text-[#5C6B62] py-4">
-                  {language === 'bn' ? 'এখনো কোনো যাচাইকৃত লেনদেন নেই।' : 'No verified transactions recorded yet.'}
-                </p>
-              ) : (
-                <div className="divide-y divide-[#EFECE4]">
-                  {(data?.recentDonations ?? []).map((row) => (
-                    <div
-                      key={row.id}
-                      className="py-3.5 flex flex-wrap items-center justify-between gap-3 text-sm"
-                    >
-                      <span className="text-xs text-[#5C6B62] w-28 tabular-nums">
-                        {formatDate(row.date, language)}
-                      </span>
-                      <span className="font-semibold text-[#1D2B24] flex-1 min-w-[140px]">
-                        {row.summaryLabel}
-                      </span>
-                      <span className="text-xs font-medium px-2.5 py-1 rounded-md bg-[#EAF0EC] text-[#2F5241]">
-                        {row.type === 'zakat' ? t.common.zakat : t.common.donation}
-                      </span>
-                      <span className="font-bold text-[#1D2B24] tabular-nums w-28 text-right">
-                        {formatBdt(row.amountBdt, language)}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => navigate(`/receipt/${row.id}`)}
-                        className="text-xs font-semibold text-[#2F5241] hover:underline cursor-pointer"
+              {(() => {
+                const sourceRows = data?.allDonations ?? data?.recentDonations ?? [];
+                const filteredRows = sourceRows
+                  .filter((row) =>
+                    overviewTxFilter === 'all'
+                      ? true
+                      : overviewTxFilter === 'failed'
+                        ? row.status === 'failed' || row.status === 'cancelled'
+                        : row.status === overviewTxFilter,
+                  )
+                  .slice(0, 8);
+
+                if (filteredRows.length === 0) {
+                  return (
+                    <p className="text-sm text-[#5C6B62] py-4">
+                      {language === 'bn'
+                        ? 'এই অবস্থায় কোনো লেনদেন পাওয়া যায়নি।'
+                        : 'No transactions recorded for this status filter.'}
+                    </p>
+                  );
+                }
+
+                return (
+                  <div className="divide-y divide-[#EFECE4]">
+                    {filteredRows.map((row) => (
+                      <div
+                        key={row.id}
+                        className="py-3.5 flex flex-wrap items-center justify-between gap-3 text-sm"
                       >
-                        {t.history.viewProof}
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
+                        <span className="text-xs text-[#5C6B62] w-28 tabular-nums">
+                          {formatDate(row.date, language)}
+                        </span>
+                        <div className="flex-1 min-w-[140px]">
+                          <span className="font-semibold text-[#1D2B24] block">
+                            {row.summaryLabel}
+                          </span>
+                          {row.receipt?.receiptRef && (
+                            <span className="text-[11px] font-mono text-[#5C6B62]">
+                              {row.receipt.receiptRef}
+                            </span>
+                          )}
+                        </div>
+                        <span className="text-xs font-medium px-2.5 py-1 rounded-md bg-[#EAF0EC] text-[#2F5241]">
+                          {row.type === 'zakat' ? t.common.zakat : t.common.donation}
+                        </span>
+                        <span
+                          className={`text-[11px] font-semibold px-2 py-0.5 rounded capitalize ${
+                            row.status === 'succeeded'
+                              ? 'bg-[#EAF0EC] text-[#2F5241]'
+                              : row.status === 'pending'
+                                ? 'bg-amber-50 text-amber-800'
+                                : row.status === 'refunded'
+                                  ? 'bg-[#F3F0E8] text-[#43524A]'
+                                  : 'bg-red-50 text-red-800'
+                          }`}
+                        >
+                          {row.status}
+                        </span>
+                        <span className="font-bold text-[#1D2B24] tabular-nums w-28 text-right">
+                          {formatBdt(row.amountBdt, language)}
+                        </span>
+                        {row.status === 'succeeded' ? (
+                          <button
+                            type="button"
+                            onClick={() => navigate(`/receipt/${row.id}`)}
+                            className="text-xs font-semibold text-[#2F5241] hover:underline cursor-pointer"
+                          >
+                            {t.history.viewProof}
+                          </button>
+                        ) : row.status === 'failed' || row.status === 'cancelled' ? (
+                          <button
+                            type="button"
+                            onClick={() => handleRetryDonation(row)}
+                            className="text-xs font-semibold text-[#9E2A2B] hover:underline cursor-pointer"
+                          >
+                            {language === 'bn' ? 'পুনরায় চেষ্টা' : 'Retry Payment'}
+                          </button>
+                        ) : (
+                          <span className="text-xs text-[#6B7971]">—</span>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                );
+              })()}
             </div>
           </>
         )}

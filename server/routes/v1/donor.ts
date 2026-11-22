@@ -1,16 +1,26 @@
 import { Router } from 'express';
+import { serverConfig } from '../../config';
 import { AuthenticatedRequest, requireAuth, requireRole } from '../../middleware/auth';
 import { getDb } from '../../db/database';
 import { getZakatConfigFromDb, loadDonationById, loadUserDonations } from '../../db/queries';
 import { calculateZakat } from '../../../src/domain/zakat';
 import { deriveDonorMetrics, filterYearlyZakatStatement } from '../../../src/domain/transactions';
 import {
+  buildZakatHistorySummary,
+  validateZakatHistoryFilter,
+  type ZakatHistoryExportScope,
+} from '../../../src/domain/zakatSummary';
+import {
   initiateDonationCheckout,
   PaymentError,
   processVerifiedPaymentCallback,
   verifyWebhookSignature,
 } from '../../services/paymentAdapters';
-import { generateReceiptPdf, generateYearlyZakatStatementPdf } from '../../services/pdfService';
+import {
+  generateReceiptPdf,
+  generateYearlyZakatStatementPdf,
+  generateZakatHistorySummaryPdf,
+} from '../../services/pdfService';
 import { logAuditEvent } from '../../services/auditService';
 
 const router = Router();
@@ -30,6 +40,7 @@ router.get('/calculations', (req: AuthenticatedRequest, res) => {
       goldGrams: Number(r.gold_g),
       silverGrams: Number(r.silver_g),
       investments: Number(r.investments),
+      businessAssets: Number(r.business_assets || 0),
       debts: Number(r.debts),
       zakatableWealth: Number(r.zakatable_wealth),
       netWealth: Number(r.net_wealth),
@@ -53,6 +64,7 @@ router.post('/calculations', (req: AuthenticatedRequest, res) => {
       goldGrams: Number(body.goldGrams || 0),
       silverGrams: Number(body.silverGrams || 0),
       investments: Number(body.investments || 0),
+      businessAssets: Number(body.businessAssets || 0),
       debts: Number(body.debts || 0),
       heldFullLunarYear: Boolean(body.heldFullLunarYear),
     },
@@ -63,10 +75,10 @@ router.post('/calculations', (req: AuthenticatedRequest, res) => {
   const insert = db
     .prepare(
       `INSERT INTO zakat_calculations (
-        user_id, cash, gold_g, silver_g, investments, debts,
+        user_id, cash, gold_g, silver_g, investments, business_assets, debts,
         zakatable_wealth, net_wealth, zakat_due, nisab_basis, nisab_threshold,
         held_full_lunar_year, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       req.user!.id,
@@ -74,6 +86,7 @@ router.post('/calculations', (req: AuthenticatedRequest, res) => {
       result.goldGrams,
       result.silverGrams,
       result.investments,
+      result.businessAssets,
       result.debts,
       result.zakatableWealth,
       result.netWealth,
@@ -114,10 +127,28 @@ router.get('/dashboard', (req: AuthenticatedRequest, res) => {
 
   const succeededDonations = donations.filter((d) => d.status === 'succeeded');
   const recentDonations = succeededDonations.slice(0, 5);
+  const statusCounts = {
+    verified: succeededDonations.length,
+    pending: donations.filter((d) => d.status === 'pending').length,
+    failed: donations.filter((d) => d.status === 'failed' || d.status === 'cancelled').length,
+    refunded: donations.filter((d) => d.status === 'refunded').length,
+  };
+  const totalZakatAllTimeBdt = succeededDonations
+    .filter((d) => d.type === 'zakat')
+    .reduce((sum, d) => sum + d.amountBdt, 0);
+  const totalSadaqahAllTimeBdt = succeededDonations
+    .filter((d) => d.type === 'donation')
+    .reduce((sum, d) => sum + d.amountBdt, 0);
 
   res.json({
-    metrics,
+    metrics: {
+      ...metrics,
+      totalZakatAllTimeBdt,
+      totalSadaqahAllTimeBdt,
+      statusCounts,
+    },
     recentDonations,
+    allDonations: donations.slice(0, 30),
     impactDonations: succeededDonations,
     autoPay: activeAutoPay
       ? {
@@ -141,8 +172,12 @@ router.get('/dashboard', (req: AuthenticatedRequest, res) => {
 router.get('/donations', (req: AuthenticatedRequest, res) => {
   const page = Math.max(1, Number(req.query.page || 1));
   const limit = Math.min(50, Math.max(1, Number(req.query.limit || 20)));
+  const statusFilter = String(req.query.status || 'succeeded');
   const allDonations = loadUserDonations(req.user!.id);
-  const succeeded = allDonations.filter((d) => d.status === 'succeeded');
+  const filtered =
+    statusFilter === 'all'
+      ? allDonations
+      : allDonations.filter((d) => d.status === statusFilter);
 
   const db = getDb();
   const latestCalc = db
@@ -151,12 +186,12 @@ router.get('/donations', (req: AuthenticatedRequest, res) => {
   const metrics = deriveDonorMetrics(allDonations, latestCalc?.zakat_due ?? 0, new Date().getUTCFullYear());
 
   const start = (page - 1) * limit;
-  const items = succeeded.slice(start, start + limit);
+  const items = filtered.slice(start, start + limit);
 
   res.json({
     donations: items,
     metrics,
-    total: succeeded.length,
+    total: filtered.length,
     page,
     limit,
   });
@@ -218,6 +253,73 @@ router.get('/statements/yearly/:year/pdf', async (req: AuthenticatedRequest, res
   res.send(pdfBuffer);
 });
 
+router.get('/zakat-history/pdf', async (req: AuthenticatedRequest, res) => {
+  const rawScope = String(req.query.scope || 'all').toLowerCase();
+  const scope: ZakatHistoryExportScope =
+    rawScope === 'year' || rawScope === 'custom' ? rawScope : 'all';
+  const year = req.query.year ? Number(req.query.year) : undefined;
+  const fromDate = typeof req.query.from === 'string' ? req.query.from.trim() : undefined;
+  const toDate = typeof req.query.to === 'string' ? req.query.to.trim() : undefined;
+
+  const validationError = validateZakatHistoryFilter({ scope, year, fromDate, toDate });
+  if (validationError) {
+    res.status(400).json({ error: { code: 'INVALID_FILTER', message: validationError } });
+    return;
+  }
+
+  const db = getDb();
+  const donations = loadUserDonations(req.user!.id);
+  const latestCalcRow = db
+    .prepare(
+      `SELECT zakat_due, net_wealth, nisab_basis, nisab_threshold, created_at
+       FROM zakat_calculations
+       WHERE user_id = ?
+       ORDER BY id DESC LIMIT 1`,
+    )
+    .get(req.user!.id) as Record<string, unknown> | undefined;
+
+  const latestCalc = latestCalcRow
+    ? {
+        zakatDue: Number(latestCalcRow.zakat_due || 0),
+        netWealth: Number(latestCalcRow.net_wealth || 0),
+        nisabBasis: String(latestCalcRow.nisab_basis || 'silver'),
+        nisabThresholdBdt: Number(latestCalcRow.nisab_threshold || 0),
+        createdAt: String(latestCalcRow.created_at || ''),
+      }
+    : null;
+
+  const summary = buildZakatHistorySummary(donations, latestCalc, {
+    scope,
+    year,
+    fromDate,
+    toDate,
+  });
+
+  const pdfBuffer = await generateZakatHistorySummaryPdf(summary, req.user!.name, {
+    phone: req.user!.phone,
+    email: req.user!.email,
+  });
+
+  logAuditEvent({
+    actorUserId: req.user!.id,
+    action: 'ZAKAT_HISTORY_PDF_EXPORTED',
+    entityType: 'zakat_history_summary',
+    details: {
+      scope,
+      periodCode: summary.periodCode,
+      transactionCount: summary.transactionCount,
+      totalZakatPaidBdt: summary.totalZakatPaidBdt,
+    },
+  });
+
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader(
+    'Content-Disposition',
+    `attachment; filename="Manobshetu-Zakat-History-${summary.filenameSlug}.pdf"`,
+  );
+  res.send(pdfBuffer);
+});
+
 router.post('/donations/checkout', (req: AuthenticatedRequest, res) => {
   try {
     const body = req.body ?? {};
@@ -272,6 +374,16 @@ router.post('/donations/checkout', (req: AuthenticatedRequest, res) => {
 
 router.post('/donations/sandbox-confirm', (req: AuthenticatedRequest, res) => {
   try {
+    if (serverConfig.paymentMode === 'live') {
+      res.status(403).json({
+        error: {
+          code: 'SANDBOX_DISABLED',
+          message: 'Sandbox confirmation is disabled while live payment verification is active.',
+        },
+      });
+      return;
+    }
+
     const { donationId, providerReference, outcome, webhookPayload, webhookSignature } = req.body ?? {};
     const donation = loadDonationById(Number(donationId));
     if (!donation || donation.userId !== req.user!.id) {
@@ -283,6 +395,26 @@ router.post('/donations/sandbox-confirm', (req: AuthenticatedRequest, res) => {
       res.status(401).json({
         error: { code: 'INVALID_SIGNATURE', message: 'Signed callback verification failed.' },
       });
+      return;
+    }
+
+    // Bind signed payload strictly to this exact donation & provider reference
+    try {
+      const signed = JSON.parse(String(webhookPayload || '{}')) as {
+        donationId?: number;
+        providerReference?: string;
+      };
+      if (
+        Number(signed.donationId) !== donation.id ||
+        (donation.providerReference && String(signed.providerReference) !== donation.providerReference)
+      ) {
+        res.status(401).json({
+          error: { code: 'PAYLOAD_MISMATCH', message: 'Signed callback does not match this transaction.' },
+        });
+        return;
+      }
+    } catch {
+      res.status(400).json({ error: { code: 'INVALID_PAYLOAD', message: 'Malformed webhook payload.' } });
       return;
     }
 

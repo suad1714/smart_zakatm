@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { CheckCircle2, Download, Share2 } from 'lucide-react';
+import { CheckCircle2, Copy, Download, ExternalLink, Share2, ShieldCheck } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { apiRequest, ApiError, downloadAuthenticatedPdf } from '../services/api';
 import { Donation } from '../domain/types';
@@ -11,7 +11,7 @@ export function ProofOfPaymentPage({ donationId }: { donationId: number }) {
   const [donation, setDonation] = useState<Donation | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [copiedNotice, setCopiedNotice] = useState(false);
+  const [copiedNotice, setCopiedNotice] = useState<string | null>(null);
 
   useEffect(() => {
     if (!authLoaded) return;
@@ -39,10 +39,10 @@ export function ProofOfPaymentPage({ donationId }: { donationId: number }) {
 
     try {
       await navigator.clipboard.writeText(summary);
-      setCopiedNotice(true);
-      setTimeout(() => setCopiedNotice(false), 3000);
+      setCopiedNotice(t.receipt.shareCopied);
+      setTimeout(() => setCopiedNotice(null), 3000);
     } catch {
-      setCopiedNotice(true);
+      setCopiedNotice(t.receipt.shareCopied);
     }
   };
 
@@ -73,6 +73,23 @@ export function ProofOfPaymentPage({ donationId }: { donationId: number }) {
   }
 
   const receiptRef = donation.receipt?.receiptRef ?? `TX-${donation.id}`;
+  const verifyPath = `/verify/${encodeURIComponent(receiptRef)}`;
+  const verifyFullUrl =
+    typeof window !== 'undefined' ? `${window.location.origin}${verifyPath}` : verifyPath;
+
+  const handleCopyVerifyLink = async () => {
+    try {
+      await navigator.clipboard.writeText(verifyFullUrl);
+      setCopiedNotice(
+        language === 'bn'
+          ? 'যাচাইকরণ লিংক কপি হয়েছে (কোনো ব্যক্তিগত তথ্য নেই)।'
+          : 'Privacy-safe verification link copied.',
+      );
+      setTimeout(() => setCopiedNotice(null), 3000);
+    } catch {
+      setCopiedNotice(verifyFullUrl);
+    }
+  };
 
   return (
     <div className="space-y-6">
@@ -122,7 +139,7 @@ export function ProofOfPaymentPage({ donationId }: { donationId: number }) {
               onClick={() =>
                 downloadAuthenticatedPdf(
                   `/api/v1/donor/donations/${donation.id}/pdf`,
-                  `SmartZakat-Receipt-${receiptRef}.pdf`,
+                  `Manobshetu-Receipt-${receiptRef}.pdf`,
                 ).catch(() => setError('Unable to download PDF receipt.'))
               }
               className="flex-1 inline-flex items-center justify-center gap-2 py-3 px-4 rounded-xl bg-[#2F5241] text-white text-xs font-semibold hover:bg-[#244032] transition-colors cursor-pointer"
@@ -140,9 +157,41 @@ export function ProofOfPaymentPage({ donationId }: { donationId: number }) {
             </button>
           </div>
 
+          {donation.receipt && (
+            <div className="bg-white border border-[#D4DFD7] rounded-xl p-3.5 text-left space-y-2">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-[#2F5241]">
+                <ShieldCheck className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span>
+                  {language === 'bn'
+                    ? 'গোপনীয়তা-সুরক্ষিত পাবলিক যাচাইকরণ'
+                    : 'Privacy-Safe Public Receipt Verification'}
+                </span>
+              </div>
+              <p className="text-[11px] text-[#5C6B62] font-mono break-all">{verifyPath}</p>
+              <div className="flex flex-wrap gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={handleCopyVerifyLink}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#D8D1C2] bg-[#FAF8F4] text-[11px] font-semibold text-[#1D2B24] hover:bg-[#EFECE4] cursor-pointer"
+                >
+                  <Copy className="w-3 h-3" aria-hidden="true" />
+                  <span>{language === 'bn' ? 'লিংক কপি করুন' : 'Copy Link'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => navigate(verifyPath)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#EAF0EC] text-[11px] font-semibold text-[#2F5241] hover:bg-[#DCE5DE] cursor-pointer"
+                >
+                  <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                  <span>{language === 'bn' ? 'যাচাই পেজ দেখুন' : 'Open Verify Page'}</span>
+                </button>
+              </div>
+            </div>
+          )}
+
           {copiedNotice && (
             <p role="status" className="text-xs font-medium text-[#2F5241]">
-              {t.receipt.shareCopied}
+              {copiedNotice}
             </p>
           )}
           <p className="text-[11px] text-[#6B7971]">{t.receipt.keepRecord}</p>

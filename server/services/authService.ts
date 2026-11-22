@@ -87,7 +87,11 @@ export function registerDonorAccount(input: {
   return mapUserRow(userRow);
 }
 
-export function authenticateWithPassword(identifier: string, password: string): User {
+export function authenticateWithPassword(
+  identifier: string,
+  password: string,
+  clientIp?: string,
+): User {
   const db = getDb();
   const cleanId = identifier.trim();
   if (!cleanId || !password) {
@@ -99,6 +103,12 @@ export function authenticateWithPassword(identifier: string, password: string): 
     .get(cleanId, cleanId) as Record<string, unknown> | undefined;
 
   if (!row) {
+    logAuditEvent({
+      actorUserId: null,
+      action: 'LOGIN_FAILED_UNKNOWN_USER',
+      entityType: 'auth',
+      details: { ip: clientIp || 'unknown' },
+    });
     throw new AuthError('INVALID_CREDENTIALS', 'Invalid email/phone or password.', 401);
   }
 
@@ -113,6 +123,13 @@ export function authenticateWithPassword(identifier: string, password: string): 
       423,
     );
   }
+  if (String(row.status) === 'locked' && !row.locked_until) {
+    throw new AuthError(
+      'ACCOUNT_LOCKED',
+      'This account has been deactivated by an administrator. Please contact support.',
+      423,
+    );
+  }
 
   const valid = bcrypt.compareSync(password, String(row.password_hash));
   if (!valid) {
@@ -123,13 +140,14 @@ export function authenticateWithPassword(identifier: string, password: string): 
       db.prepare(
         `UPDATE users SET failed_login_attempts = ?, locked_until = ?, status = 'locked' WHERE id = ?`,
       ).run(attempts, lockedUntil, row.id);
+      db.prepare('DELETE FROM sessions WHERE user_id = ?').run(row.id);
 
       logAuditEvent({
         actorUserId: Number(row.id),
         action: 'ACCOUNT_LOCKED_BR1',
         entityType: 'user',
         entityId: Number(row.id),
-        details: { attempts },
+        details: { attempts, ip: clientIp || 'unknown' },
       });
 
       throw new AuthError(
@@ -140,6 +158,13 @@ export function authenticateWithPassword(identifier: string, password: string): 
     }
 
     db.prepare('UPDATE users SET failed_login_attempts = ? WHERE id = ?').run(attempts, row.id);
+    logAuditEvent({
+      actorUserId: Number(row.id),
+      action: 'LOGIN_FAILED',
+      entityType: 'user',
+      entityId: Number(row.id),
+      details: { attempts, ip: clientIp || 'unknown' },
+    });
     throw new AuthError('INVALID_CREDENTIALS', 'Invalid email/phone or password.', 401);
   }
 
@@ -165,6 +190,11 @@ export function issueOtpCode(contact: string, purpose: 'login' | 'reset'): {
   const now = new Date();
   const expiresAt = new Date(now.getTime() + serverConfig.otpTtlMs).toISOString();
 
+  // Invalidate any previously issued unused codes for this contact + purpose
+  db.prepare(
+    `UPDATE otp_codes SET used = 1 WHERE contact = ? AND purpose = ? AND used = 0`,
+  ).run(cleanContact, purpose);
+
   db.prepare(
     `INSERT INTO otp_codes (contact, code_hash, purpose, expires_at, used, created_at)
      VALUES (?, ?, ?, ?, 0, ?)`,
@@ -172,7 +202,7 @@ export function issueOtpCode(contact: string, purpose: 'login' | 'reset'): {
 
   return {
     expiresAt,
-    // SMS Gateway is simulated in sandbox mode (SRS Appendix D TBD).
+    // SMS Gateway is simulated in sandbox mode only; route guards production leakage.
     sandboxOtpPreview: code,
   };
 }
@@ -202,6 +232,9 @@ export function verifyOtpLogin(phoneOrEmail: string, code: string): User {
     .get(cleanContact, cleanContact) as Record<string, unknown> | undefined;
 
   if (existing) {
+    if (String(existing.status) === 'locked') {
+      throw new AuthError('ACCOUNT_LOCKED', 'This account is locked and cannot sign in.', 423);
+    }
     return mapUserRow(existing);
   }
 
@@ -213,7 +246,7 @@ export function verifyOtpLogin(phoneOrEmail: string, code: string): User {
       `INSERT INTO users (name, email, phone, password_hash, role, status, preferred_language, created_at)
        VALUES (?, ?, ?, ?, 'donor', 'active', 'en', ?)`,
     )
-    .run('Smart Zakat Donor', generatedEmail, cleanContact, randomPasswordHash, nowIso);
+    .run('Manobshetu Member', generatedEmail, cleanContact, randomPasswordHash, nowIso);
 
   const created = db
     .prepare('SELECT * FROM users WHERE id = ?')
@@ -255,12 +288,58 @@ export function resetPasswordWithOtp(contact: string, code: string, newPassword:
   db.prepare(
     `UPDATE users SET password_hash = ?, failed_login_attempts = 0, locked_until = NULL, status = 'active' WHERE id = ?`,
   ).run(hash, user.id);
+  // Revoke all existing sessions on password reset
+  db.prepare('DELETE FROM sessions WHERE user_id = ?').run(user.id);
 
   logAuditEvent({
     actorUserId: user.id,
-    action: 'PASSWORD_RESET',
+    action: 'PASSWORD_RESET_SESSIONS_REVOKED',
     entityType: 'user',
     entityId: user.id,
+  });
+}
+
+export function changeUserPassword(
+  userId: number,
+  currentPassword: string,
+  newPassword: string,
+  keepSessionToken?: string | null,
+): void {
+  const db = getDb();
+  if (!currentPassword || !newPassword) {
+    throw new AuthError('INVALID_INPUT', 'Current password and new password are required.');
+  }
+  if (newPassword.length < 8) {
+    throw new AuthError('WEAK_PASSWORD', 'New password must be at least 8 characters long.');
+  }
+  if (currentPassword === newPassword) {
+    throw new AuthError('SAME_PASSWORD', 'New password must be different from your current password.');
+  }
+
+  const row = db
+    .prepare('SELECT id, password_hash FROM users WHERE id = ?')
+    .get(userId) as { id: number; password_hash: string } | undefined;
+  if (!row) {
+    throw new AuthError('NOT_FOUND', 'Account not found.', 404);
+  }
+  if (!bcrypt.compareSync(currentPassword, row.password_hash)) {
+    throw new AuthError('INVALID_CURRENT_PASSWORD', 'Your current password is incorrect.', 401);
+  }
+
+  const nextHash = bcrypt.hashSync(newPassword, 10);
+  db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(nextHash, userId);
+
+  if (keepSessionToken) {
+    db.prepare('DELETE FROM sessions WHERE user_id = ? AND token != ?').run(userId, keepSessionToken);
+  } else {
+    db.prepare('DELETE FROM sessions WHERE user_id = ?').run(userId);
+  }
+
+  logAuditEvent({
+    actorUserId: userId,
+    action: 'PASSWORD_CHANGED',
+    entityType: 'user',
+    entityId: userId,
   });
 }
 

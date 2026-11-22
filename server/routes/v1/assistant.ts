@@ -184,4 +184,13 @@ router.post('/conversations/clear', (req: AuthenticatedRequest, res) => {
   res.json({ cleared: true });
 });
 
+router.delete('/conversations', (req: AuthenticatedRequest, res) => {
+  const sessionKey = resolveSessionKey(req);
+  const db = getDb();
+  db.prepare(`UPDATE ai_conversations SET status = 'cleared' WHERE user_or_session = ?`).run(
+    sessionKey,
+  );
+  res.json({ cleared: true });
+});
+
 export default router;

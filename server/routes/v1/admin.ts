@@ -1,8 +1,25 @@
 import { Router } from 'express';
 import { AuthenticatedRequest, requireRole } from '../../middleware/auth';
-import { getDb } from '../../db/database';
+import { createDatabaseBackup, getDb } from '../../db/database';
 import { getZakatConfigFromDb } from '../../db/queries';
+import { getSystemReadinessSummary } from '../../config';
 import { logAuditEvent } from '../../services/auditService';
+import {
+  listAllDonationsForAdmin,
+  PaymentError,
+  reconcileOrRefundDonation,
+} from '../../services/paymentAdapters';
+import {
+  generateDisbursementsCsvReport,
+  generateDisbursementsReportPdf,
+  generateHumanitarianImpactReportPdf,
+  getOperationsAnalytics,
+} from '../../services/reportService';
+import {
+  listPlatformUsersWithRoles,
+  OperationsServiceError,
+  updateUserRoleAndCapabilities,
+} from '../../services/operationsService';
 
 const router = Router();
 router.use(requireRole('admin', 'scholar'));
@@ -33,10 +50,10 @@ router.get('/overview', (_req, res) => {
     .get() as { cnt: number };
 
   const campaigns = db
-    .prepare(`SELECT id, title, goal_bdt, raised_bdt FROM campaigns WHERE is_active = 1 ORDER BY id ASC LIMIT 3`)
+    .prepare(`SELECT id, title, category, goal_bdt, raised_bdt, is_active FROM campaigns ORDER BY id ASC`)
     .all() as Record<string, unknown>[];
 
-  // Build 7-day donation activity series derived from recent succeeded transactions + baseline slots
+  // Build 7-day donation activity series derived from recent succeeded transactions
   const recentRows = db
     .prepare(
       `SELECT date, amount_bdt FROM donations WHERE status = 'succeeded' ORDER BY date DESC LIMIT 14`,
@@ -52,9 +69,102 @@ router.get('/overview', (_req, res) => {
   }
   const sevenDayTotal = dayBuckets.reduce((s, v) => s + v, 0);
 
-  const recentAuditLogs = db
-    .prepare('SELECT id, action, entity_type, entity_id, created_at FROM audit_logs ORDER BY id DESC LIMIT 10')
+  // Verified disbursements with donor & receipt references
+  const disbursementRows = db
+    .prepare(
+      `SELECT d.id, d.date, d.type, d.amount_bdt, d.payment_method, d.summary_label, d.anonymous,
+              u.name as donor_name, r.receipt_ref
+       FROM donations d
+       LEFT JOIN users u ON u.id = d.user_id
+       LEFT JOIN receipts r ON r.donation_id = d.id
+       WHERE d.status = 'succeeded'
+       ORDER BY d.date DESC, d.id DESC
+       LIMIT 30`,
+    )
     .all() as Record<string, unknown>[];
+
+  // Aggregated donor directory
+  const donorRows = db
+    .prepare(
+      `SELECT u.id, u.name, u.email, u.phone,
+              COUNT(d.id) as donation_count,
+              COALESCE(SUM(CASE WHEN d.type = 'zakat' THEN d.amount_bdt ELSE 0 END), 0) as zakat_bdt,
+              COALESCE(SUM(CASE WHEN d.type = 'donation' THEN d.amount_bdt ELSE 0 END), 0) as sadaqah_bdt,
+              COALESCE(SUM(d.amount_bdt), 0) as total_bdt,
+              MAX(d.date) as last_donation_at
+       FROM users u
+       JOIN donations d ON d.user_id = u.id AND d.status = 'succeeded'
+       GROUP BY u.id
+       ORDER BY total_bdt DESC`,
+    )
+    .all() as Record<string, unknown>[];
+
+  // Cross-pillar Volunteer & Blood operational metrics for unified Command Center
+  const volStats = db
+    .prepare(
+      `SELECT
+         COUNT(*) as total,
+         SUM(CASE WHEN status = 'approved' THEN 1 ELSE 0 END) as approved,
+         SUM(CASE WHEN status = 'pending_verification' THEN 1 ELSE 0 END) as pending_verification
+       FROM volunteer_profiles`,
+    )
+    .get() as { total: number; approved: number | null; pending_verification: number | null };
+
+  const volOppStats = db
+    .prepare(
+      `SELECT COUNT(*) as open_opps FROM volunteer_opportunities WHERE status = 'published'`,
+    )
+    .get() as { open_opps: number };
+
+  const volPendingApps = db
+    .prepare(`SELECT COUNT(*) as cnt FROM volunteer_applications WHERE status = 'pending'`)
+    .get() as { cnt: number };
+
+  const volPendingHours = db
+    .prepare(`SELECT COUNT(*) as cnt FROM volunteer_attendance WHERE review_status = 'pending_review'`)
+    .get() as { cnt: number };
+
+  const bloodDonorStats = db
+    .prepare(
+      `SELECT
+         COUNT(*) as total,
+         SUM(CASE WHEN verification_status = 'verified' THEN 1 ELSE 0 END) as verified,
+         SUM(CASE WHEN verification_status = 'pending_verification' THEN 1 ELSE 0 END) as pending_verification
+       FROM donor_profiles`,
+    )
+    .get() as { total: number; verified: number | null; pending_verification: number | null };
+
+  const bloodReqStats = db
+    .prepare(
+      `SELECT
+         SUM(CASE WHEN status NOT IN ('fulfilled', 'cancelled', 'expired', 'closed') THEN 1 ELSE 0 END) as active_cnt,
+         SUM(CASE WHEN status = 'pending_review' THEN 1 ELSE 0 END) as pending_review_cnt,
+         SUM(CASE WHEN urgency = 'emergency' AND status NOT IN ('fulfilled', 'cancelled', 'expired', 'closed') THEN 1 ELSE 0 END) as emergency_cnt
+       FROM blood_requests`,
+    )
+    .get() as {
+      active_cnt: number | null;
+      pending_review_cnt: number | null;
+      emergency_cnt: number | null;
+    };
+
+  const recentAuditLogs = db
+    .prepare('SELECT id, action, entity_type, entity_id, created_at FROM audit_logs ORDER BY id DESC LIMIT 15')
+    .all() as Record<string, unknown>[];
+
+  const mappedCampaigns = campaigns.map((c) => {
+    const goal = Number(c.goal_bdt);
+    const raised = Number(c.raised_bdt);
+    return {
+      id: Number(c.id),
+      title: String(c.title),
+      category: String(c.category || 'general'),
+      goalBdt: goal,
+      raisedBdt: raised,
+      isActive: Boolean(c.is_active),
+      percentFunded: goal > 0 ? Math.min(100, Math.round((raised / goal) * 100)) : 0,
+    };
+  });
 
   res.json({
     metrics: {
@@ -62,6 +172,24 @@ router.get('/overview', (_req, res) => {
       readyToDisburseBdt: Number(readyToDisburse.total),
       activeCampaigns: Number(activeCampaignsCount.cnt),
       activeDonorsCount: Number(donorsCount.cnt),
+    },
+    platformSummary: {
+      volunteers: {
+        total: Number(volStats.total || 0),
+        approved: Number(volStats.approved || 0),
+        pendingVerification: Number(volStats.pending_verification || 0),
+        openOpportunities: Number(volOppStats.open_opps || 0),
+        pendingApplications: Number(volPendingApps.cnt || 0),
+        pendingHourReviews: Number(volPendingHours.cnt || 0),
+      },
+      blood: {
+        totalDonors: Number(bloodDonorStats.total || 0),
+        verifiedDonors: Number(bloodDonorStats.verified || 0),
+        pendingDonors: Number(bloodDonorStats.pending_verification || 0),
+        activeRequests: Number(bloodReqStats.active_cnt || 0),
+        pendingReviewRequests: Number(bloodReqStats.pending_review_cnt || 0),
+        emergencyRequests: Number(bloodReqStats.emergency_cnt || 0),
+      },
     },
     verificationQueue: pendingCases.map((p) => ({
       id: Number(p.id),
@@ -79,17 +207,29 @@ router.get('/overview', (_req, res) => {
         amountBdt: dayBuckets[idx],
       })),
     },
-    campaignWatch: campaigns.map((c) => {
-      const goal = Number(c.goal_bdt);
-      const raised = Number(c.raised_bdt);
-      return {
-        id: Number(c.id),
-        title: String(c.title),
-        goalBdt: goal,
-        raisedBdt: raised,
-        percentFunded: goal > 0 ? Math.min(100, Math.round((raised / goal) * 100)) : 0,
-      };
-    }),
+    campaignWatch: mappedCampaigns.filter((c) => c.isActive).slice(0, 3),
+    allCampaigns: mappedCampaigns,
+    disbursements: disbursementRows.map((d) => ({
+      id: Number(d.id),
+      date: String(d.date),
+      type: String(d.type) as 'zakat' | 'donation',
+      amountBdt: Number(d.amount_bdt),
+      paymentMethod: String(d.payment_method),
+      summaryLabel: String(d.summary_label),
+      donorName: Boolean(d.anonymous) ? 'Anonymous donor' : String(d.donor_name || 'Member'),
+      receiptRef: d.receipt_ref ? String(d.receipt_ref) : `TX-${d.id}`,
+    })),
+    donorsList: donorRows.map((u) => ({
+      id: Number(u.id),
+      name: String(u.name),
+      email: String(u.email),
+      phone: u.phone ? String(u.phone) : null,
+      donationCount: Number(u.donation_count),
+      zakatBdt: Number(u.zakat_bdt),
+      sadaqahBdt: Number(u.sadaqah_bdt),
+      totalBdt: Number(u.total_bdt),
+      lastDonationAt: String(u.last_donation_at),
+    })),
     recentAuditLogs,
     config: getZakatConfigFromDb(),
   });
@@ -139,6 +279,7 @@ router.patch('/config', (req: AuthenticatedRequest, res) => {
       body.nisabBasis === 'gold' || body.nisabBasis === 'silver'
         ? body.nisabBasis
         : current.nisabBasis,
+    metalPricesUpdatedAt: new Date().toISOString().slice(0, 10),
   };
 
   db.prepare(
@@ -155,6 +296,123 @@ router.patch('/config', (req: AuthenticatedRequest, res) => {
   });
 
   res.json({ config: next });
+});
+
+// Live Cross-Pillar Operations Analytics
+router.get('/analytics', (_req, res) => {
+  res.json(getOperationsAnalytics());
+});
+
+// Proper Executive Reports (Structured Excel CSV + Branded A4 PDF)
+router.get('/reports/disbursements.csv', (req: AuthenticatedRequest, res) => {
+  const csv = generateDisbursementsCsvReport(req.user?.name || 'Administrator');
+  const dateTag = new Date().toISOString().slice(0, 10);
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="Manobshetu-Disbursements-Report-${dateTag}.csv"`);
+  res.send(csv);
+});
+
+router.get('/reports/disbursements.pdf', async (req: AuthenticatedRequest, res) => {
+  try {
+    const pdf = await generateDisbursementsReportPdf(req.user?.name || 'Administrator');
+    const dateTag = new Date().toISOString().slice(0, 10);
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="Manobshetu-Disbursements-Report-${dateTag}.pdf"`);
+    res.send(pdf);
+  } catch {
+    res.status(500).json({ error: { code: 'PDF_ERROR', message: 'Unable to generate Disbursements PDF report.' } });
+  }
+});
+
+router.get('/reports/humanitarian-impact.pdf', async (req: AuthenticatedRequest, res) => {
+  try {
+    const pdf = await generateHumanitarianImpactReportPdf(req.user?.name || 'Administrator');
+    const dateTag = new Date().toISOString().slice(0, 10);
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="Manobshetu-Humanitarian-Impact-Report-${dateTag}.pdf"`);
+    res.send(pdf);
+  } catch {
+    res.status(500).json({ error: { code: 'PDF_ERROR', message: 'Unable to generate Humanitarian Impact PDF report.' } });
+  }
+});
+
+// System Administration: User & Role Access Management (Super Admin only)
+router.get('/users', requireRole('admin'), (_req, res) => {
+  res.json({ users: listPlatformUsersWithRoles() });
+});
+
+router.patch('/users/:id/roles', requireRole('admin'), (req: AuthenticatedRequest, res) => {
+  try {
+    const updated = updateUserRoleAndCapabilities(req.user!.id, Number(req.params.id), req.body ?? {});
+    res.json({ user: updated });
+  } catch (err) {
+    if (err instanceof OperationsServiceError) {
+      res.status(err.status).json({ error: { code: err.code, message: err.message } });
+      return;
+    }
+    res.status(500).json({ error: { code: 'SERVER_ERROR', message: 'Unable to update user roles.' } });
+  }
+});
+
+// Payment Reconciliation & Refund Audit Controls
+router.get('/reconciliation', (req, res) => {
+  const status = req.query.status ? String(req.query.status) : undefined;
+  res.json(listAllDonationsForAdmin(status));
+});
+
+router.post('/reconciliation/:id', requireRole('admin'), (req: AuthenticatedRequest, res) => {
+  try {
+    const action = req.body?.action === 'refund' ? 'refund' : 'reconcile';
+    const reason = req.body?.reason ? String(req.body.reason) : '';
+    const result = reconcileOrRefundDonation({
+      actorUserId: req.user!.id,
+      donationId: Number(req.params.id),
+      action,
+      reason,
+    });
+    res.json({ reconciliation: result });
+  } catch (err) {
+    if (err instanceof PaymentError) {
+      res.status(err.statusCode).json({ error: { code: err.code, message: err.message } });
+      return;
+    }
+    res.status(500).json({ error: { code: 'SERVER_ERROR', message: 'Reconciliation action failed.' } });
+  }
+});
+
+// System Readiness & Database Backup (Super Admin — never exposes secret values)
+router.get('/system/health', requireRole('admin'), (_req, res) => {
+  const db = getDb();
+  const counts = {
+    users: (db.prepare('SELECT COUNT(*) as c FROM users').get() as { c: number }).c,
+    donations: (db.prepare('SELECT COUNT(*) as c FROM donations').get() as { c: number }).c,
+    auditLogs: (db.prepare('SELECT COUNT(*) as c FROM audit_logs').get() as { c: number }).c,
+    activeSessions: (
+      db.prepare('SELECT COUNT(*) as c FROM sessions WHERE expires_at > ?').get(new Date().toISOString()) as {
+        c: number;
+      }
+    ).c,
+  };
+  res.json({
+    readiness: getSystemReadinessSummary(),
+    databaseCounts: counts,
+    checkedAt: new Date().toISOString(),
+  });
+});
+
+router.post('/system/backup', requireRole('admin'), (req: AuthenticatedRequest, res) => {
+  try {
+    const backup = createDatabaseBackup();
+    logAuditEvent({
+      actorUserId: req.user!.id,
+      action: 'DATABASE_BACKUP_CREATED',
+      entityType: 'system',
+      details: { filename: backup.filename, sizeBytes: backup.sizeBytes, mode: backup.mode },
+    });
+    res.status(201).json({ backup });
+  } catch {
+    res.status(500).json({ error: { code: 'BACKUP_FAILED', message: 'Unable to create database backup.' } });
+  }
 });
 
 export default router;

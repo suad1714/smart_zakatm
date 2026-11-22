@@ -44,6 +44,18 @@ export function destroySession(token: string): void {
   db.prepare('DELETE FROM sessions WHERE token = ?').run(token);
 }
 
+export function destroyAllUserSessions(userId: number, exceptToken?: string | null): number {
+  const db = getDb();
+  if (exceptToken) {
+    const info = db
+      .prepare('DELETE FROM sessions WHERE user_id = ? AND token != ?')
+      .run(userId, exceptToken);
+    return Number(info.changes || 0);
+  }
+  const info = db.prepare('DELETE FROM sessions WHERE user_id = ?').run(userId);
+  return Number(info.changes || 0);
+}
+
 function isHttpsRequest(req: Request): boolean {
   const proto = req.headers['x-forwarded-proto'];
   return req.secure || proto === 'https' || serverConfig.nodeEnv === 'production';
@@ -122,7 +134,10 @@ export function attachSessionUser(req: AuthenticatedRequest, res: Response, next
   }
 
   const now = new Date();
-  if (new Date(String(row.expires_at)).getTime() <= now.getTime()) {
+  if (
+    String(row.status) === 'locked' ||
+    new Date(String(row.expires_at)).getTime() <= now.getTime()
+  ) {
     destroySession(token);
     if (cookieToken) clearSessionCookie(req, res);
     next();
@@ -216,4 +231,61 @@ export function requireCapability(...allowedCaps: CapabilityRole[]) {
     }
     next();
   };
+}
+
+/**
+ * CSRF protection for cookie-authenticated mutating requests.
+ * Requests bearing an explicit Authorization: Bearer token, X-Requested-With header,
+ * or matching same-origin Host/Origin are permitted; cross-site cookie-only mutations are rejected.
+ */
+export function verifyCsrfOrigin(req: Request, res: Response, next: NextFunction): void {
+  const method = req.method.toUpperCase();
+  if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') {
+    next();
+    return;
+  }
+  if (req.path.startsWith('/webhooks/')) {
+    next();
+    return;
+  }
+
+  const hasBearer =
+    typeof req.headers.authorization === 'string' && req.headers.authorization.startsWith('Bearer ');
+  if (hasBearer) {
+    next();
+    return;
+  }
+
+  const hasSessionCookie = Boolean(req.headers.cookie && req.headers.cookie.includes(`${COOKIE_NAME}=`));
+  if (!hasSessionCookie) {
+    next();
+    return;
+  }
+
+  const xRequestedWith = String(req.headers['x-requested-with'] || '');
+  if (xRequestedWith.toLowerCase() === 'xmlhttprequest') {
+    next();
+    return;
+  }
+
+  const expectedHost = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim();
+  const originHeader = String(req.headers.origin || req.headers.referer || '').trim();
+  if (originHeader && expectedHost) {
+    try {
+      const parsed = new URL(originHeader);
+      if (parsed.host === expectedHost) {
+        next();
+        return;
+      }
+    } catch {
+      // malformed origin falls through to reject
+    }
+  }
+
+  res.status(403).json({
+    error: {
+      code: 'CSRF_ORIGIN_MISMATCH',
+      message: 'Cross-site state-changing request blocked for security.',
+    },
+  });
 }

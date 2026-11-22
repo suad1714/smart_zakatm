@@ -113,6 +113,9 @@ function hydrateDonations(rows: Record<string, unknown>[]): Donation[] {
       planId: d.plan_id ? Number(d.plan_id) : null,
       summaryLabel: String(d.summary_label),
       peopleHelpedEstimate: Number(d.people_helped_estimate),
+      refundedAt: d.refunded_at ? String(d.refunded_at) : null,
+      refundReason: d.refund_reason ? String(d.refund_reason) : null,
+      reconciledAt: d.reconciled_at ? String(d.reconciled_at) : null,
       allocations: allocsByDonation.get(id) ?? [],
       receipt: receiptByDonation.get(id) ?? null,
     };

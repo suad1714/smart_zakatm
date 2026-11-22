@@ -326,6 +326,24 @@ export function processVerifiedPaymentCallback(params: {
     throw new PaymentError('NOT_FOUND', 'Donation transaction not found.', 404);
   }
 
+  // Verify provider reference matches what checkout issued (prevents spoofed callbacks)
+  const expectedRef = donation.provider_reference ? String(donation.provider_reference) : '';
+  const suppliedRef = String(params.providerReference || '').trim();
+  if (expectedRef && suppliedRef && expectedRef !== suppliedRef) {
+    logAuditEvent({
+      actorUserId: params.actorUserId ?? Number(donation.user_id),
+      action: 'PAYMENT_REFERENCE_MISMATCH',
+      entityType: 'donation',
+      entityId: params.donationId,
+      details: { expectedRef, suppliedRef },
+    });
+    throw new PaymentError(
+      'PROVIDER_REFERENCE_MISMATCH',
+      'Payment provider reference does not match the initiated transaction.',
+      400,
+    );
+  }
+
   // Idempotent replay protection if already finalized
   if (donation.status === 'succeeded') {
     const existingReceipt = db
@@ -338,6 +356,10 @@ export function processVerifiedPaymentCallback(params: {
     };
   }
 
+  if (donation.status === 'refunded') {
+    throw new PaymentError('ALREADY_REFUNDED', 'This transaction has already been refunded.', 409);
+  }
+
   if (params.outcome !== 'succeeded') {
     db.prepare('UPDATE donations SET status = ? WHERE id = ?').run(params.outcome, params.donationId);
     logAuditEvent({
@@ -345,7 +367,7 @@ export function processVerifiedPaymentCallback(params: {
       action: `PAYMENT_${params.outcome.toUpperCase()}`,
       entityType: 'donation',
       entityId: params.donationId,
-      details: { providerReference: params.providerReference },
+      details: { providerReference: suppliedRef || expectedRef },
     });
     return {
       donationId: params.donationId,
@@ -354,33 +376,8 @@ export function processVerifiedPaymentCallback(params: {
     };
   }
 
-  // Verified success: update donation, update case/campaign funding, and issue receipt
+  // Atomic transaction: status update + case/campaign funding + receipt issuance
   const now = new Date().toISOString();
-  db.prepare('UPDATE donations SET status = ?, provider_reference = ? WHERE id = ?').run(
-    'succeeded',
-    params.providerReference,
-    params.donationId,
-  );
-
-  const allocRows = db
-    .prepare('SELECT * FROM allocations WHERE donation_id = ?')
-    .all(params.donationId) as Record<string, unknown>[];
-
-  for (const a of allocRows) {
-    if (a.case_id) {
-      db.prepare('UPDATE patient_cases SET raised_bdt = raised_bdt + ? WHERE id = ?').run(
-        Number(a.amount_bdt),
-        Number(a.case_id),
-      );
-    }
-    if (a.campaign_id) {
-      db.prepare('UPDATE campaigns SET raised_bdt = raised_bdt + ? WHERE id = ?').run(
-        Number(a.amount_bdt),
-        Number(a.campaign_id),
-      );
-    }
-  }
-
   const prefix = donation.type === 'zakat' ? 'ZK' : 'DN';
   const receiptRef = `${prefix}-${10500 + params.donationId}`;
   const verificationToken = crypto.randomBytes(12).toString('hex');
@@ -390,10 +387,63 @@ export function processVerifiedPaymentCallback(params: {
       ? 'Scholar-reviewed distribution with payments made directly to verified providers.'
       : null;
 
-  db.prepare(
-    `INSERT INTO receipts (donation_id, receipt_ref, issued_at, verification_token, scholar_eligibility_note)
-     VALUES (?, ?, ?, ?, ?)`,
-  ).run(params.donationId, receiptRef, now, verificationToken, scholarNote);
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    // Re-check status inside write lock for concurrency safety
+    const locked = db
+      .prepare('SELECT status FROM donations WHERE id = ?')
+      .get(params.donationId) as { status: string };
+    if (locked.status === 'succeeded') {
+      db.exec('COMMIT');
+      const existingReceipt = db
+        .prepare('SELECT receipt_ref FROM receipts WHERE donation_id = ?')
+        .get(params.donationId) as { receipt_ref: string } | undefined;
+      return {
+        donationId: params.donationId,
+        status: 'succeeded',
+        receiptRef: existingReceipt?.receipt_ref ?? null,
+      };
+    }
+
+    db.prepare('UPDATE donations SET status = ?, provider_reference = ? WHERE id = ?').run(
+      'succeeded',
+      suppliedRef || expectedRef,
+      params.donationId,
+    );
+
+    const allocRows = db
+      .prepare('SELECT * FROM allocations WHERE donation_id = ?')
+      .all(params.donationId) as Record<string, unknown>[];
+
+    for (const a of allocRows) {
+      if (a.case_id) {
+        db.prepare('UPDATE patient_cases SET raised_bdt = raised_bdt + ? WHERE id = ?').run(
+          Number(a.amount_bdt),
+          Number(a.case_id),
+        );
+      }
+      if (a.campaign_id) {
+        db.prepare('UPDATE campaigns SET raised_bdt = raised_bdt + ? WHERE id = ?').run(
+          Number(a.amount_bdt),
+          Number(a.campaign_id),
+        );
+      }
+    }
+
+    db.prepare(
+      `INSERT INTO receipts (donation_id, receipt_ref, issued_at, verification_token, scholar_eligibility_note)
+       VALUES (?, ?, ?, ?, ?)`,
+    ).run(params.donationId, receiptRef, now, verificationToken, scholarNote);
+
+    db.exec('COMMIT');
+  } catch (err) {
+    try {
+      db.exec('ROLLBACK');
+    } catch {
+      // ignore rollback error
+    }
+    throw err;
+  }
 
   logAuditEvent({
     actorUserId: params.actorUserId ?? Number(donation.user_id),
@@ -409,3 +459,179 @@ export function processVerifiedPaymentCallback(params: {
     receiptRef,
   };
 }
+
+export function reconcileOrRefundDonation(params: {
+  actorUserId: number;
+  donationId: number;
+  action: 'reconcile' | 'refund';
+  reason?: string;
+}): {
+  donationId: number;
+  status: PaymentStatus;
+  reconciledAt: string | null;
+  refundedAt: string | null;
+  refundReason: string | null;
+} {
+  const db = getDb();
+  const donation = db
+    .prepare('SELECT * FROM donations WHERE id = ?')
+    .get(params.donationId) as Record<string, unknown> | undefined;
+
+  if (!donation) {
+    throw new PaymentError('NOT_FOUND', 'Donation transaction not found.', 404);
+  }
+
+  const now = new Date().toISOString();
+  const cleanReason = String(params.reason || '').trim().slice(0, 240);
+
+  if (params.action === 'reconcile') {
+    db.prepare('UPDATE donations SET reconciled_at = ?, reconciled_by = ? WHERE id = ?').run(
+      now,
+      params.actorUserId,
+      params.donationId,
+    );
+    logAuditEvent({
+      actorUserId: params.actorUserId,
+      action: 'PAYMENT_RECONCILED',
+      entityType: 'donation',
+      entityId: params.donationId,
+      details: { status: String(donation.status), note: cleanReason || 'Verified against ledger' },
+    });
+    return {
+      donationId: params.donationId,
+      status: String(donation.status) as PaymentStatus,
+      reconciledAt: now,
+      refundedAt: donation.refunded_at ? String(donation.refunded_at) : null,
+      refundReason: donation.refund_reason ? String(donation.refund_reason) : null,
+    };
+  }
+
+  // Refund flow (only succeeded donations may be refunded)
+  if (donation.status !== 'succeeded') {
+    throw new PaymentError(
+      'INVALID_REFUND_STATE',
+      'Only verified succeeded donations can be marked as refunded.',
+      400,
+    );
+  }
+  if (cleanReason.length < 5) {
+    throw new PaymentError(
+      'REFUND_REASON_REQUIRED',
+      'Please provide a clear reason (at least 5 characters) for recording a refund.',
+      400,
+    );
+  }
+
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    db.prepare(
+      `UPDATE donations
+       SET status = 'refunded', refunded_at = ?, refund_reason = ?, reconciled_at = ?, reconciled_by = ?
+       WHERE id = ?`,
+    ).run(now, cleanReason, now, params.actorUserId, params.donationId);
+
+    const allocRows = db
+      .prepare('SELECT * FROM allocations WHERE donation_id = ?')
+      .all(params.donationId) as Record<string, unknown>[];
+
+    for (const a of allocRows) {
+      if (a.case_id) {
+        db.prepare(
+          'UPDATE patient_cases SET raised_bdt = MAX(0, raised_bdt - ?) WHERE id = ?',
+        ).run(Number(a.amount_bdt), Number(a.case_id));
+      }
+      if (a.campaign_id) {
+        db.prepare(
+          'UPDATE campaigns SET raised_bdt = MAX(0, raised_bdt - ?) WHERE id = ?',
+        ).run(Number(a.amount_bdt), Number(a.campaign_id));
+      }
+    }
+
+    db.exec('COMMIT');
+  } catch (err) {
+    try {
+      db.exec('ROLLBACK');
+    } catch {
+      // ignore
+    }
+    throw err;
+  }
+
+  logAuditEvent({
+    actorUserId: params.actorUserId,
+    action: 'PAYMENT_REFUNDED',
+    entityType: 'donation',
+    entityId: params.donationId,
+    details: { amountBdt: Number(donation.amount_bdt), reason: cleanReason },
+  });
+
+  return {
+    donationId: params.donationId,
+    status: 'refunded',
+    reconciledAt: now,
+    refundedAt: now,
+    refundReason: cleanReason,
+  };
+}
+
+export function listAllDonationsForAdmin(statusFilter?: string) {
+  const db = getDb();
+  const validStatuses = new Set(['pending', 'succeeded', 'failed', 'cancelled', 'refunded']);
+  const where = statusFilter && validStatuses.has(statusFilter) ? 'WHERE d.status = ?' : '';
+  const params = statusFilter && validStatuses.has(statusFilter) ? [statusFilter] : [];
+
+  const rows = db
+    .prepare(
+      `SELECT d.id, d.date, d.type, d.amount_bdt, d.payment_method, d.status,
+              d.provider_reference, d.is_sandbox, d.summary_label, d.anonymous,
+              d.refunded_at, d.refund_reason, d.reconciled_at,
+              u.name as donor_name, u.email as donor_email, r.receipt_ref
+       FROM donations d
+       LEFT JOIN users u ON u.id = d.user_id
+       LEFT JOIN receipts r ON r.donation_id = d.id
+       ${where}
+       ORDER BY d.date DESC, d.id DESC
+       LIMIT 100`,
+    )
+    .all(...params) as Record<string, unknown>[];
+
+  const counts = db
+    .prepare(
+      `SELECT status, COUNT(*) as cnt, COALESCE(SUM(amount_bdt), 0) as total_bdt
+       FROM donations GROUP BY status`,
+    )
+    .all() as { status: string; cnt: number; total_bdt: number }[];
+
+  const summaryByStatus: Record<string, { count: number; totalBdt: number }> = {
+    succeeded: { count: 0, totalBdt: 0 },
+    pending: { count: 0, totalBdt: 0 },
+    failed: { count: 0, totalBdt: 0 },
+    cancelled: { count: 0, totalBdt: 0 },
+    refunded: { count: 0, totalBdt: 0 },
+  };
+  for (const c of counts) {
+    summaryByStatus[c.status] = { count: Number(c.cnt), totalBdt: Number(c.total_bdt) };
+  }
+
+  return {
+    summaryByStatus,
+    transactions: rows.map((d) => ({
+      id: Number(d.id),
+      date: String(d.date),
+      type: String(d.type) as GiftType,
+      amountBdt: Number(d.amount_bdt),
+      paymentMethod: String(d.payment_method),
+      status: String(d.status) as PaymentStatus,
+      providerReference: d.provider_reference ? String(d.provider_reference) : null,
+      isSandbox: Boolean(d.is_sandbox),
+      summaryLabel: String(d.summary_label),
+      donorName: Boolean(d.anonymous) ? 'Anonymous donor' : String(d.donor_name || 'Member'),
+      donorEmail: Boolean(d.anonymous) ? null : String(d.donor_email || ''),
+      receiptRef: d.receipt_ref ? String(d.receipt_ref) : null,
+      reconciledAt: d.reconciled_at ? String(d.reconciled_at) : null,
+      refundedAt: d.refunded_at ? String(d.refunded_at) : null,
+      refundReason: d.refund_reason ? String(d.refund_reason) : null,
+    })),
+  };
+}
+

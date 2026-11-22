@@ -20,7 +20,7 @@ export type GiftType = 'zakat' | 'donation';
 
 export type PaymentMethod = 'bkash' | 'nagad' | 'card' | 'bank_transfer';
 
-export type PaymentStatus = 'pending' | 'succeeded' | 'failed' | 'cancelled';
+export type PaymentStatus = 'pending' | 'succeeded' | 'failed' | 'cancelled' | 'refunded';
 
 export type NisabBasis = 'silver' | 'gold';
 
@@ -57,6 +57,7 @@ export interface ZakatConfig {
   ramadanYear: number;
   ramadanStartDate: string;
   ramadanEndDate: string;
+  metalPricesUpdatedAt?: string;
 }
 
 export interface ZakatInput {
@@ -64,6 +65,7 @@ export interface ZakatInput {
   goldGrams: number;
   silverGrams: number;
   investments: number;
+  businessAssets?: number;
   debts: number;
   heldFullLunarYear: boolean;
 }
@@ -75,6 +77,7 @@ export interface ZakatCalculationResult {
   goldValueBdt: number;
   silverValueBdt: number;
   investments: number;
+  businessAssets: number;
   debts: number;
   zakatableWealth: number;
   netWealth: number;
@@ -193,6 +196,9 @@ export interface Donation {
   planId: number | null;
   summaryLabel: string;
   peopleHelpedEstimate: number;
+  refundedAt?: string | null;
+  refundReason?: string | null;
+  reconciledAt?: string | null;
   allocations: AllocationRecord[];
   receipt: Receipt | null;
 }

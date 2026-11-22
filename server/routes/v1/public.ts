@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { getDb } from '../../db/database';
 import { getZakatConfigFromDb } from '../../db/queries';
+import { verifyPublicCode } from '../../services/operationsService';
 
 const router = Router();
 
@@ -188,6 +189,174 @@ router.get('/cases', (req, res) => {
     }),
     page,
     limit,
+  });
+});
+
+// Privacy-safe public verification for Volunteer IDs (VOL-*), Certificates (CERT-*), Blood Requests (BR-*), and Receipts (ZK-*/DN-*)
+router.get('/verify/:code', (req, res) => {
+  const result = verifyPublicCode(String(req.params.code || ''));
+  if (!result) {
+    res.status(404).json({
+      error: {
+        code: 'NOT_FOUND',
+        message: 'No matching verified record found for this code.',
+      },
+    });
+    return;
+  }
+  res.json({ verification: result });
+});
+
+// Public Transparency Ledger (100% live database aggregates — zero fabricated numbers or donor/patient PII)
+router.get('/transparency', (_req, res) => {
+  const db = getDb();
+
+  const financial = db
+    .prepare(
+      `SELECT
+         COALESCE(SUM(CASE WHEN status = 'succeeded' THEN amount_bdt ELSE 0 END), 0) as total_verified_bdt,
+         COALESCE(SUM(CASE WHEN status = 'succeeded' AND type = 'zakat' THEN amount_bdt ELSE 0 END), 0) as total_zakat_bdt,
+         COALESCE(SUM(CASE WHEN status = 'succeeded' AND type = 'donation' THEN amount_bdt ELSE 0 END), 0) as total_sadaqah_bdt,
+         SUM(CASE WHEN status = 'succeeded' THEN 1 ELSE 0 END) as verified_transactions,
+         SUM(CASE WHEN status = 'refunded' THEN 1 ELSE 0 END) as refunded_transactions,
+         COALESCE(SUM(CASE WHEN status = 'succeeded' THEN people_helped_estimate ELSE 0 END), 0) as estimated_patients_supported
+       FROM donations`,
+    )
+    .get() as Record<string, unknown>;
+
+  const allocationByRecipient = db
+    .prepare(
+      `SELECT r.id, r.name, r.name_bn, r.type, r.category, r.scholar_approved,
+              COALESCE(SUM(CASE WHEN d.status = 'succeeded' THEN a.amount_bdt ELSE 0 END), 0) as allocated_bdt,
+              COUNT(DISTINCT CASE WHEN d.status = 'succeeded' THEN d.id END) as transaction_count
+       FROM recipients r
+       LEFT JOIN allocations a ON a.recipient_id = r.id
+       LEFT JOIN donations d ON d.id = a.donation_id
+       WHERE r.is_active = 1
+       GROUP BY r.id
+       ORDER BY allocated_bdt DESC, r.id ASC`,
+    )
+    .all() as Record<string, unknown>[];
+
+  const campaigns = db
+    .prepare(
+      `SELECT c.id, c.title, c.title_bn, c.category, c.goal_bdt, c.raised_bdt, r.name as recipient_name
+       FROM campaigns c
+       JOIN recipients r ON r.id = c.recipient_id
+       WHERE c.is_active = 1 AND c.verified_partner = 1
+       ORDER BY c.id ASC`,
+    )
+    .all() as Record<string, unknown>[];
+
+  const cases = db
+    .prepare(
+      `SELECT p.id, p.case_ref, p.title, p.title_bn, p.category, p.amount_needed_bdt, p.raised_bdt,
+              p.anonymised_patient_id, r.name as recipient_name
+       FROM patient_cases p
+       JOIN recipients r ON r.id = p.recipient_id
+       WHERE p.hospital_verified = 1 AND p.verification_status = 'verified'
+       ORDER BY p.id ASC`,
+    )
+    .all() as Record<string, unknown>[];
+
+  const volunteerMetrics = db
+    .prepare(
+      `SELECT
+         (SELECT COUNT(*) FROM volunteer_profiles WHERE status = 'approved') as approved_volunteers,
+         (SELECT COALESCE(SUM(approved_hours), 0) FROM volunteer_attendance WHERE review_status = 'approved') as verified_hours,
+         (SELECT COUNT(*) FROM volunteer_certificates WHERE status = 'active') as certificates_issued`,
+    )
+    .get() as Record<string, unknown>;
+
+  const bloodMetrics = db
+    .prepare(
+      `SELECT
+         (SELECT COUNT(*) FROM donor_profiles WHERE verification_status = 'verified') as verified_donors,
+         (SELECT COUNT(*) FROM donation_records WHERE verified_status = 'verified') as verified_blood_donations,
+         (SELECT COUNT(*) FROM hospitals WHERE is_active = 1) as directory_hospitals`,
+    )
+    .get() as Record<string, unknown>;
+
+  const recentReceipts = db
+    .prepare(
+      `SELECT r.receipt_ref, r.issued_at, d.type, d.amount_bdt, d.summary_label
+       FROM receipts r
+       JOIN donations d ON d.id = r.donation_id
+       WHERE d.status = 'succeeded'
+       ORDER BY r.issued_at DESC
+       LIMIT 6`,
+    )
+    .all() as Record<string, unknown>[];
+
+  res.json({
+    transparency: {
+      financial: {
+        totalVerifiedBdt: Number(financial.total_verified_bdt || 0),
+        totalZakatBdt: Number(financial.total_zakat_bdt || 0),
+        totalSadaqahBdt: Number(financial.total_sadaqah_bdt || 0),
+        verifiedTransactions: Number(financial.verified_transactions || 0),
+        refundedTransactions: Number(financial.refunded_transactions || 0),
+        estimatedPatientsSupported: Number(financial.estimated_patients_supported || 0),
+      },
+      recipients: allocationByRecipient.map((r) => ({
+        id: Number(r.id),
+        name: String(r.name),
+        nameBn: String(r.name_bn),
+        type: String(r.type),
+        category: String(r.category),
+        scholarApproved: Boolean(r.scholar_approved),
+        allocatedBdt: Number(r.allocated_bdt || 0),
+        transactionCount: Number(r.transaction_count || 0),
+      })),
+      campaigns: campaigns.map((c) => {
+        const goal = Number(c.goal_bdt);
+        const raised = Number(c.raised_bdt);
+        return {
+          id: Number(c.id),
+          title: String(c.title),
+          titleBn: String(c.title_bn),
+          category: String(c.category),
+          recipientName: String(c.recipient_name),
+          goalBdt: goal,
+          raisedBdt: raised,
+          percentFunded: goal > 0 ? Math.min(100, Math.round((raised / goal) * 100)) : 0,
+        };
+      }),
+      cases: cases.map((p) => {
+        const needed = Number(p.amount_needed_bdt);
+        const raised = Number(p.raised_bdt);
+        return {
+          id: Number(p.id),
+          caseRef: String(p.case_ref),
+          title: String(p.title),
+          titleBn: String(p.title_bn),
+          category: String(p.category),
+          anonymisedPatientId: String(p.anonymised_patient_id),
+          recipientName: String(p.recipient_name),
+          amountNeededBdt: needed,
+          raisedBdt: raised,
+          percentFunded: needed > 0 ? Math.min(100, Math.round((raised / needed) * 100)) : 0,
+        };
+      }),
+      volunteers: {
+        approvedVolunteers: Number(volunteerMetrics.approved_volunteers || 0),
+        verifiedHours: Number(volunteerMetrics.verified_hours || 0),
+        certificatesIssued: Number(volunteerMetrics.certificates_issued || 0),
+      },
+      blood: {
+        verifiedDonors: Number(bloodMetrics.verified_donors || 0),
+        verifiedBloodDonations: Number(bloodMetrics.verified_blood_donations || 0),
+        directoryHospitals: Number(bloodMetrics.directory_hospitals || 0),
+      },
+      recentVerifiedReceipts: recentReceipts.map((r) => ({
+        receiptRef: String(r.receipt_ref),
+        issuedAt: String(r.issued_at),
+        type: String(r.type) as 'zakat' | 'donation',
+        amountBdt: Number(r.amount_bdt),
+        summaryLabel: String(r.summary_label),
+      })),
+      generatedAt: new Date().toISOString(),
+    },
   });
 });
 

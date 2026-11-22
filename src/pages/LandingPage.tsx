@@ -110,7 +110,7 @@ export function LandingPage() {
               ? 'মানবসেতু · মানুষের জন্য, মানুষের পাশে — মানবতার সেতুবন্ধন'
               : "মানবসেতু · Bangladesh's Bridge of Humanity"}
           </p>
-          <h1 className="font-display text-[clamp(2.35rem,3.9vw,3.55rem)] font-semibold tracking-[-0.025em] text-[#1D2B24] leading-[1.09]">
+          <h1 className="font-display text-[clamp(2.3rem,3.8vw,3.4rem)] font-bold tracking-[-0.02em] text-[#1D2B24] leading-[1.12]">
             {language === 'bn'
               ? 'একটি দান। একটি হাত। একটি প্রাণ রক্ষার অঙ্গীকার।'
               : 'Every taka heals. Every hand lifts. Every drop saves.'}

@@ -2,14 +2,16 @@ import { useCallback, useEffect, useState } from 'react';
 import { Download, X } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { apiRequest, ApiError, downloadAuthenticatedPdf } from '../services/api';
-import { AutoPayPlan, AutoPaySchedule, Donation, PaymentMethod } from '../domain/types';
+import { AutoPayPlan, AutoPaySchedule, Donation, PaymentMethod, SavedZakatCalculation } from '../domain/types';
 import { DonorDashboardMetrics } from '../domain/transactions';
 import { formatBdt, formatDate, formatNumber } from '../i18n/formatters';
 import { DonorAccountNotice } from '../components/DonorAccountNotice';
+import { ZakatHistoryPdfExportCard } from '../components/ZakatHistoryPdfExportCard';
 
 export function HistoryAutoPayPage() {
   const { user, authLoaded, language, t, navigate } = useApp();
   const [donations, setDonations] = useState<Donation[]>([]);
+  const [calculations, setCalculations] = useState<SavedZakatCalculation[]>([]);
   const [metrics, setMetrics] = useState<DonorDashboardMetrics | null>(null);
   const [plans, setPlans] = useState<AutoPayPlan[]>([]);
   const [loading, setLoading] = useState(true);
@@ -23,13 +25,17 @@ export function HistoryAutoPayPage() {
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      const [histRes, apRes] = await Promise.all([
+      const [histRes, apRes, calcRes] = await Promise.all([
         apiRequest<{ donations: Donation[]; metrics: DonorDashboardMetrics }>('/api/v1/donor/donations'),
         apiRequest<{ plans: AutoPayPlan[] }>('/api/v1/autopay'),
+        apiRequest<{ calculations: SavedZakatCalculation[] }>('/api/v1/donor/calculations').catch(() => ({
+          calculations: [],
+        })),
       ]);
       setDonations(histRes.donations);
       setMetrics(histRes.metrics);
       setPlans(apRes.plans);
+      setCalculations(calcRes.calculations ?? []);
       if (apRes.plans[0]) {
         setEditAmount(String(apRes.plans[0].amountBdt));
         setEditMethod(apRes.plans[0].method);
@@ -193,6 +199,13 @@ export function HistoryAutoPayPage() {
           </button>
         </div>
       </div>
+
+      {/* Personal Financial Tracking Zakat History PDF Export */}
+      <ZakatHistoryPdfExportCard
+        donations={donations}
+        latestCalculation={calculations[0] ?? null}
+        language={language}
+      />
 
       {/* Past Donations Table */}
       <div className="bg-white border border-[#E6E2D8] rounded-2xl p-6 space-y-4">

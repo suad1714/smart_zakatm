@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react';
-import { ChevronDown, ChevronUp } from 'lucide-react';
+import { ChevronDown, ChevronUp, Download, ShieldCheck } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { calculateZakat, GRAMS_PER_VORI_BD, gramsToVori, voriToGrams } from '../domain/zakat';
+import { NisabBasis } from '../domain/types';
 import { apiRequest, ApiError } from '../services/api';
 import { formatBdShortScale, formatBdt, formatNumber } from '../i18n/formatters';
 
@@ -16,12 +17,19 @@ export function CalculatorPage() {
   const [goldInput, setGoldInput] = useState<string>('0');
   const [silverInput, setSilverInput] = useState<string>('0');
   const [investments, setInvestments] = useState<string>('120000');
+  const [businessAssets, setBusinessAssets] = useState<string>('0');
   const [debts, setDebts] = useState<string>('30000');
+  const [selectedNisabBasis, setSelectedNisabBasis] = useState<NisabBasis>(zakatConfig.nisabBasis);
   const [heldFullLunarYear, setHeldFullLunarYear] = useState<boolean>(true);
   const [showNisabRef, setShowNisabRef] = useState<boolean>(false);
   const [saving, setSaving] = useState(false);
   const [saveMessage, setSaveMessage] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
+
+  const effectiveConfig = useMemo(
+    () => ({ ...zakatConfig, nisabBasis: selectedNisabBasis }),
+    [zakatConfig, selectedNisabBasis],
+  );
 
   const goldGrams = useMemo(() => {
     const val = Number(goldInput) || 0;
@@ -54,12 +62,13 @@ export function CalculatorPage() {
         goldGrams,
         silverGrams,
         investments: Number(investments) || 0,
+        businessAssets: Number(businessAssets) || 0,
         debts: Number(debts) || 0,
         heldFullLunarYear,
       },
-      zakatConfig,
+      effectiveConfig,
     );
-  }, [cash, goldGrams, silverGrams, investments, debts, heldFullLunarYear, zakatConfig]);
+  }, [cash, goldGrams, silverGrams, investments, businessAssets, debts, heldFullLunarYear, effectiveConfig]);
 
   const nisabFillPercent =
     result.nisabThresholdBdt > 0
@@ -91,6 +100,7 @@ export function CalculatorPage() {
           goldGrams,
           silverGrams,
           investments: Number(investments) || 0,
+          businessAssets: Number(businessAssets) || 0,
           debts: Number(debts) || 0,
           heldFullLunarYear,
         }),
@@ -102,6 +112,43 @@ export function CalculatorPage() {
     } finally {
       setSaving(false);
     }
+  };
+
+  const handleDownloadSummary = () => {
+    const today = new Date().toISOString().slice(0, 10);
+    const lines = [
+      'MANOBSHETU — SMART ZAKAT CALCULATION SUMMARY',
+      `Generated on: ${today}`,
+      `Metal Rates Benchmark Updated: ${zakatConfig.metalPricesUpdatedAt || 'Configured by platform admin'}`,
+      `Selected Nisab Basis: ${result.nisabBasis.toUpperCase()} (${formatBdt(result.nisabThresholdBdt, 'en')})`,
+      '------------------------------------------------------------',
+      `Cash & Bank Savings:       ${formatBdt(result.cash, 'en')}`,
+      `Gold (${result.goldGrams} g):              ${formatBdt(result.goldValueBdt, 'en')}`,
+      `Silver (${result.silverGrams} g):            ${formatBdt(result.silverValueBdt, 'en')}`,
+      `Investments & Shares:      ${formatBdt(result.investments, 'en')}`,
+      `Business Assets/Inventory: ${formatBdt(result.businessAssets, 'en')}`,
+      `Total Eligible Wealth:     ${formatBdt(result.zakatableWealth, 'en')}`,
+      `Immediate Debts Deducted: -${formatBdt(result.debts, 'en')}`,
+      `Net Zakatable Wealth:      ${formatBdt(result.netWealth, 'en')}`,
+      '------------------------------------------------------------',
+      `Meets Nisab Threshold:     ${result.meetsNisab ? 'Yes' : 'No'}`,
+      `Held Full Lunar Year:      ${result.heldFullLunarYear ? 'Yes' : 'No'}`,
+      `ESTIMATED ZAKAT DUE (2.5%): ${formatBdt(result.zakatDue, 'en')}`,
+      '------------------------------------------------------------',
+      'Disclaimer: This summary is an estimation aid based on standard 2.5%',
+      'calculation rules and configured Bangladesh BDT metal benchmarks.',
+      'For complex business holdings, agricultural assets, or personal fiqh',
+      'questions, please consult a qualified Islamic scholar.',
+    ];
+    const blob = new Blob([lines.join('\n')], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `Manobshetu-Zakat-Summary-${today}.txt`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
   };
 
   const handleContinueDonate = () => {
@@ -143,9 +190,18 @@ export function CalculatorPage() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-3xl font-bold text-[#1D2B24]">{t.calculator.title}</h1>
-        <p className="text-sm text-[#5C6B62] mt-1">{t.calculator.subtitle}</p>
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h1 className="text-3xl font-bold text-[#1D2B24]">{t.calculator.title}</h1>
+          <p className="text-sm text-[#5C6B62] mt-1">{t.calculator.subtitle}</p>
+        </div>
+        {zakatConfig.metalPricesUpdatedAt && (
+          <p className="text-xs font-medium text-[#43524A] bg-[#EAF0EC] border border-[#DCE5DE] px-3 py-1.5 rounded-lg tabular-nums">
+            {language === 'bn'
+              ? `ধাতু মূল্য হালনাগাদ: ${zakatConfig.metalPricesUpdatedAt}`
+              : `Metal rates updated: ${zakatConfig.metalPricesUpdatedAt}`}
+          </p>
+        )}
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
@@ -153,35 +209,68 @@ export function CalculatorPage() {
         <div className="lg:col-span-7 bg-white border border-[#E6E2D8] rounded-2xl p-6 sm:p-8 space-y-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h2 className="text-lg font-semibold text-[#1D2B24]">{t.calculator.assetsTitle}</h2>
-            <div
-              role="group"
-              aria-label="Gold and silver weight unit"
-              className="inline-flex items-center p-1 rounded-xl bg-[#F3F0E8] border border-[#E6E2D8]"
-            >
-              <button
-                type="button"
-                onClick={() => handleWeightUnitChange('grams')}
-                aria-pressed={weightUnit === 'grams'}
-                className={`px-3 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-                  weightUnit === 'grams'
-                    ? 'bg-white text-[#1D2B24] shadow-xs'
-                    : 'text-[#55645C] hover:text-[#1D2B24]'
-                }`}
+            <div className="flex flex-wrap items-center gap-2">
+              <div
+                role="group"
+                aria-label="Nisab basis selector"
+                className="inline-flex items-center p-1 rounded-xl bg-[#F3F0E8] border border-[#E6E2D8]"
               >
-                {language === 'bn' ? 'গ্রাম' : 'Grams'}
-              </button>
-              <button
-                type="button"
-                onClick={() => handleWeightUnitChange('vori')}
-                aria-pressed={weightUnit === 'vori'}
-                className={`px-3 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-                  weightUnit === 'vori'
-                    ? 'bg-white text-[#1D2B24] shadow-xs'
-                    : 'text-[#55645C] hover:text-[#1D2B24]'
-                }`}
+                <button
+                  type="button"
+                  onClick={() => setSelectedNisabBasis('silver')}
+                  aria-pressed={selectedNisabBasis === 'silver'}
+                  className={`px-3 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                    selectedNisabBasis === 'silver'
+                      ? 'bg-[#2F5241] text-white shadow-xs'
+                      : 'text-[#55645C] hover:text-[#1D2B24]'
+                  }`}
+                >
+                  {language === 'bn' ? 'রূপা নিসাব' : 'Silver Nisab'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedNisabBasis('gold')}
+                  aria-pressed={selectedNisabBasis === 'gold'}
+                  className={`px-3 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                    selectedNisabBasis === 'gold'
+                      ? 'bg-[#2F5241] text-white shadow-xs'
+                      : 'text-[#55645C] hover:text-[#1D2B24]'
+                  }`}
+                >
+                  {language === 'bn' ? 'স্বর্ণ নিসাব' : 'Gold Nisab'}
+                </button>
+              </div>
+
+              <div
+                role="group"
+                aria-label="Gold and silver weight unit"
+                className="inline-flex items-center p-1 rounded-xl bg-[#F3F0E8] border border-[#E6E2D8]"
               >
-                {language === 'bn' ? 'ভরি (BD)' : 'Vori (BD)'}
-              </button>
+                <button
+                  type="button"
+                  onClick={() => handleWeightUnitChange('grams')}
+                  aria-pressed={weightUnit === 'grams'}
+                  className={`px-3 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                    weightUnit === 'grams'
+                      ? 'bg-white text-[#1D2B24] shadow-xs'
+                      : 'text-[#55645C] hover:text-[#1D2B24]'
+                  }`}
+                >
+                  {language === 'bn' ? 'গ্রাম' : 'Grams'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleWeightUnitChange('vori')}
+                  aria-pressed={weightUnit === 'vori'}
+                  className={`px-3 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                    weightUnit === 'vori'
+                      ? 'bg-white text-[#1D2B24] shadow-xs'
+                      : 'text-[#55645C] hover:text-[#1D2B24]'
+                  }`}
+                >
+                  {language === 'bn' ? 'ভরি (BD)' : 'Vori (BD)'}
+                </button>
+              </div>
             </div>
           </div>
 
@@ -281,30 +370,56 @@ export function CalculatorPage() {
                 </p>
               )}
             </div>
-          </div>
 
-          <div>
-            <label htmlFor="calc-debts" className="block text-xs font-semibold text-[#3C4B42] mb-1.5">
-              {t.calculator.debtsLabel}
-            </label>
-            <div className="relative">
-              <input
-                id="calc-debts"
-                type="number"
-                min={0}
-                value={debts}
-                onChange={(e) => setDebts(e.target.value)}
-                className="w-full pl-4 pr-14 py-3 rounded-xl border border-[#DDD8CC] bg-[#FAF8F4] text-sm font-medium tabular-nums focus:outline-none focus:ring-2 focus:ring-[#2F5241]"
-              />
-              <span className="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 text-[11px] font-bold text-[#2F5241] bg-[#EAF0EC] px-2 py-0.5 rounded-md">
-                BDT
-              </span>
+            <div>
+              <label htmlFor="calc-business-assets" className="block text-xs font-semibold text-[#3C4B42] mb-1.5">
+                {language === 'bn'
+                  ? 'ব্যবসায়িক পণ্য ও মজুদ (BDT)'
+                  : 'Business inventory & tradable goods (BDT)'}
+              </label>
+              <div className="relative">
+                <input
+                  id="calc-business-assets"
+                  type="number"
+                  min={0}
+                  value={businessAssets}
+                  onChange={(e) => setBusinessAssets(e.target.value)}
+                  className="w-full pl-4 pr-14 py-3 rounded-xl border border-[#DDD8CC] bg-[#FAF8F4] text-sm font-medium tabular-nums focus:outline-none focus:ring-2 focus:ring-[#2F5241]"
+                />
+                <span className="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 text-[11px] font-bold text-[#2F5241] bg-[#EAF0EC] px-2 py-0.5 rounded-md">
+                  BDT
+                </span>
+              </div>
+              {Number(businessAssets) > 0 && (
+                <p className="mt-1 text-[11px] text-[#5C6B62] tabular-nums">
+                  {formatAmountWithScale(Number(businessAssets))}
+                </p>
+              )}
             </div>
-            {Number(debts) > 0 && (
-              <p className="mt-1 text-[11px] text-[#5C6B62] tabular-nums">
-                {formatAmountWithScale(Number(debts))}
-              </p>
-            )}
+
+            <div>
+              <label htmlFor="calc-debts" className="block text-xs font-semibold text-[#3C4B42] mb-1.5">
+                {t.calculator.debtsLabel}
+              </label>
+              <div className="relative">
+                <input
+                  id="calc-debts"
+                  type="number"
+                  min={0}
+                  value={debts}
+                  onChange={(e) => setDebts(e.target.value)}
+                  className="w-full pl-4 pr-14 py-3 rounded-xl border border-[#DDD8CC] bg-[#FAF8F4] text-sm font-medium tabular-nums focus:outline-none focus:ring-2 focus:ring-[#2F5241]"
+                />
+                <span className="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 text-[11px] font-bold text-[#2F5241] bg-[#EAF0EC] px-2 py-0.5 rounded-md">
+                  BDT
+                </span>
+              </div>
+              {Number(debts) > 0 && (
+                <p className="mt-1 text-[11px] text-[#5C6B62] tabular-nums">
+                  {formatAmountWithScale(Number(debts))}
+                </p>
+              )}
+            </div>
           </div>
 
           <label className="flex items-start gap-3 pt-1 cursor-pointer">
@@ -331,7 +446,7 @@ export function CalculatorPage() {
             {showNisabRef && (
               <div className="bg-[#FAF8F4] border border-[#E6E2D8] rounded-xl p-4 text-xs text-[#43524A] space-y-1.5 tabular-nums">
                 <p>
-                  Active Nisab Basis (BD): <strong>{zakatConfig.nisabBasis.toUpperCase()}</strong> ({formatAmountWithScale(result.nisabThresholdBdt)})
+                  Selected Nisab Basis (BD): <strong>{result.nisabBasis.toUpperCase()}</strong> ({formatAmountWithScale(result.nisabThresholdBdt)})
                 </p>
                 <p>
                   Gold Nisab: {gramsToVori(zakatConfig.goldNisabGrams)} Vori ({zakatConfig.goldNisabGrams}g) × {formatBdt(zakatConfig.goldPricePerGramBdt, language)}/g = {formatAmountWithScale(result.goldNisabThresholdBdt)}
@@ -340,18 +455,35 @@ export function CalculatorPage() {
                   Silver Nisab: {gramsToVori(zakatConfig.silverNisabGrams)} Vori ({zakatConfig.silverNisabGrams}g) × {formatBdt(zakatConfig.silverPricePerGramBdt, language)}/g = {formatAmountWithScale(result.silverNisabThresholdBdt)}
                 </p>
                 <p className="text-[#6B7971] pt-1">
-                  BD Standard: 1 Vori (Bhori) = {GRAMS_PER_VORI_BD}g. Formula: Net wealth = Cash + Gold + Silver + Investments − Debts; Zakat = 2.5% when Net wealth ≥ Nisab for 1 lunar year.
+                  BD Standard: 1 Vori (Bhori) = {GRAMS_PER_VORI_BD}g. Formula: Net wealth = Cash + Gold + Silver + Investments + Business Inventory − Immediate Debts; Zakat = 2.5% when Net wealth ≥ Nisab for 1 lunar year (Hawl).
                 </p>
               </div>
             )}
 
-            <p className="text-xs text-[#6B7971]">{t.calculator.nisabNote}</p>
+            <div className="flex items-start gap-2.5 p-3.5 rounded-xl bg-[#FAF8F4] border border-[#EFECE4] text-xs text-[#5C6B62]">
+              <ShieldCheck className="w-4 h-4 text-[#2F5241] shrink-0 mt-0.5" aria-hidden="true" />
+              <p className="leading-relaxed">
+                {language === 'bn'
+                  ? 'এই হিসাবকটি প্রচলিত ২.৫% যাকাত ও নিসাব মানদণ্ডের ভিত্তিতে তৈরি। জটিল ব্যবসায়িক সম্পদ বা ব্যক্তিগত ফিকহ সংক্রান্ত প্রশ্নের জন্য যোগ্য আলেমের পরামর্শ নিন।'
+                  : 'Estimation aid using decimal-safe 2.5% calculation rules and configured Bangladesh metal benchmarks. For complex commercial assets or personal fiqh rulings, please consult a qualified Islamic scholar.'}
+              </p>
+            </div>
           </div>
         </div>
 
         {/* Right Result Panel */}
         <div className="lg:col-span-5 bg-[#EAF0EC] border border-[#DCE5DE] rounded-2xl p-6 sm:p-8 space-y-6">
-          <h2 className="text-lg font-semibold text-[#1D2B24]">{t.calculator.resultTitle}</h2>
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-lg font-semibold text-[#1D2B24]">{t.calculator.resultTitle}</h2>
+            <button
+              type="button"
+              onClick={handleDownloadSummary}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-[#D4DFD7] text-xs font-semibold text-[#2F5241] hover:bg-[#FAF8F4] cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>{language === 'bn' ? 'সারসংক্ষেপ' : 'Summary'}</span>
+            </button>
+          </div>
 
           <div className="space-y-3 text-sm">
             <div className="flex items-center justify-between gap-2">
@@ -398,7 +530,9 @@ export function CalculatorPage() {
 
           <div className="space-y-2">
             <div className="flex items-center justify-between text-xs font-semibold text-[#1D2B24]">
-              <span>{t.calculator.nisabCheckTitle}</span>
+              <span>
+                {t.calculator.nisabCheckTitle} ({result.nisabBasis.toUpperCase()})
+              </span>
               <span className="tabular-nums">
                 {formatBdt(result.nisabThresholdBdt, language)}
                 {nisabScale ? ` (${nisabScale})` : ''}
@@ -419,12 +553,12 @@ export function CalculatorPage() {
           </div>
 
           {saveMessage && (
-            <div className="p-3 rounded-xl bg-white border border-[#C6D8CC] text-xs font-medium text-[#2F5241]">
+            <div role="status" className="p-3 rounded-xl bg-white border border-[#C6D8CC] text-xs font-medium text-[#2F5241]">
               {saveMessage}
             </div>
           )}
           {saveError && (
-            <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-800">
+            <div role="alert" className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-800">
               {saveError}
             </div>
           )}

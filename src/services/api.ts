@@ -2,6 +2,11 @@ import { LanguageCode } from '../domain/types';
 import { generateStaticPdfBlob, handleStaticApiRequest } from './staticFallback';
 
 const SESSION_TOKEN_KEY = 'sz_session_token';
+// Static demo fallback is strictly opt-in via build flag so production never fabricates financial data on backend errors.
+const ALLOW_STATIC_DEMO =
+  typeof import.meta !== 'undefined' &&
+  (import.meta as unknown as { env?: Record<string, string | undefined> }).env?.VITE_ENABLE_STATIC_DEMO === 'true';
+
 let staticFallbackActive = false;
 
 export function getSessionToken(): string | null {
@@ -56,15 +61,22 @@ function isBackendOnlyCommunityRoute(path: string): boolean {
   return (
     path.startsWith('/api/v1/volunteers') ||
     path.startsWith('/api/v1/blood') ||
-    path.startsWith('/api/v1/notifications')
+    path.startsWith('/api/v1/notifications') ||
+    path.startsWith('/api/v1/admin/reports') ||
+    path.startsWith('/api/v1/admin/analytics') ||
+    path.startsWith('/api/v1/admin/users') ||
+    path.startsWith('/api/v1/admin/reconciliation') ||
+    path.startsWith('/api/v1/admin/system') ||
+    path.startsWith('/api/v1/public/verify') ||
+    path.startsWith('/api/v1/public/transparency')
   );
 }
 
 function runStaticApi<T>(path: string, options: RequestInit): T {
-  if (isBackendOnlyCommunityRoute(path)) {
+  if (!ALLOW_STATIC_DEMO || isBackendOnlyCommunityRoute(path)) {
     throw new ApiError(
-      'BACKEND_NOT_CONFIGURED',
-      'The Volunteer Management and Blood Donation backend API is not connected on this static host. Run the Node/Express + SQLite server (npm run dev / npm start) to use persistent database workflows.',
+      'SERVICE_UNAVAILABLE',
+      'The Manobshetu server is temporarily unavailable. Please check your connection and try again.',
       503,
     );
   }
@@ -86,7 +98,7 @@ export async function apiRequest<T>(
   path: string,
   options: RequestInit = {},
 ): Promise<T> {
-  if (staticFallbackActive) {
+  if (staticFallbackActive && ALLOW_STATIC_DEMO) {
     return runStaticApi<T>(path, options);
   }
 
@@ -95,6 +107,7 @@ export async function apiRequest<T>(
     headers.set('Content-Type', 'application/json');
   }
   headers.set('x-guest-session', getGuestSessionId());
+  headers.set('X-Requested-With', 'XMLHttpRequest');
 
   const token = getSessionToken();
   if (token && !headers.has('Authorization')) {
@@ -109,10 +122,10 @@ export async function apiRequest<T>(
       credentials: 'include',
     });
   } catch {
-    if (isBackendOnlyCommunityRoute(path)) {
+    if (!ALLOW_STATIC_DEMO || isBackendOnlyCommunityRoute(path)) {
       throw new ApiError(
-        'BACKEND_UNREACHABLE',
-        'Unable to reach the backend server. Please verify the Express server is running.',
+        'SERVICE_UNAVAILABLE',
+        'Unable to reach the Manobshetu server. Please verify your connection and try again.',
         503,
       );
     }
@@ -121,13 +134,12 @@ export async function apiRequest<T>(
   }
 
   const contentType = (res.headers.get('content-type') || '').toLowerCase();
-  // On static hosts (like Netlify SPA fallback), /api/* returns HTML or 404/405 without JSON
   if (!contentType.includes('application/json')) {
-    if (isBackendOnlyCommunityRoute(path)) {
+    if (!ALLOW_STATIC_DEMO || isBackendOnlyCommunityRoute(path)) {
       throw new ApiError(
-        'BACKEND_NOT_CONFIGURED',
-        'The Volunteer Management and Blood Donation backend API is not available on a static-only deployment. Deploy with the Express server enabled.',
-        503,
+        'SERVICE_UNAVAILABLE',
+        'The server returned an unexpected response. Please try again in a moment.',
+        res.status || 503,
       );
     }
     staticFallbackActive = true;
@@ -157,8 +169,9 @@ export async function apiRequest<T>(
 
 export async function downloadAuthenticatedPdf(path: string, filename: string): Promise<void> {
   let blob: Blob;
+  const backendOnly = isBackendOnlyCommunityRoute(path);
 
-  if (staticFallbackActive) {
+  if (staticFallbackActive && ALLOW_STATIC_DEMO && !backendOnly) {
     blob = generateStaticPdfBlob(path, getSessionToken());
   } else {
     const headers = new Headers();
@@ -180,7 +193,21 @@ export async function downloadAuthenticatedPdf(path: string, filename: string): 
     const contentType = (res?.headers.get('content-type') || '').toLowerCase();
     if (!res || !contentType.includes('application/pdf')) {
       if (res && contentType.includes('application/json') && !res.ok) {
-        throw new ApiError('DOWNLOAD_FAILED', 'Unable to download PDF.', res.status);
+        let msg = 'Unable to download PDF.';
+        try {
+          const data = await res.json();
+          if (data?.error?.message) msg = data.error.message;
+        } catch {
+          // ignore
+        }
+        throw new ApiError('DOWNLOAD_FAILED', msg, res.status);
+      }
+      if (!ALLOW_STATIC_DEMO || backendOnly) {
+        throw new ApiError(
+          'DOWNLOAD_FAILED',
+          'Unable to generate the PDF document from the server right now. Please try again.',
+          res?.status || 503,
+        );
       }
       staticFallbackActive = true;
       blob = generateStaticPdfBlob(path, getSessionToken());
@@ -209,8 +236,18 @@ export async function downloadAuthenticatedCsv(path: string, filename: string): 
     headers.set('Authorization', `Bearer ${token}`);
   }
   const res = await fetch(path, { headers, credentials: 'include' });
-  if (!res.ok) {
-    throw new ApiError('EXPORT_FAILED', 'Unable to export CSV records.', res.status);
+  const contentType = (res.headers.get('content-type') || '').toLowerCase();
+  if (!res.ok || !contentType.includes('text/csv')) {
+    let msg = 'Unable to export CSV report.';
+    if (contentType.includes('application/json')) {
+      try {
+        const data = await res.json();
+        if (data?.error?.message) msg = data.error.message;
+      } catch {
+        // ignore
+      }
+    }
+    throw new ApiError('EXPORT_FAILED', msg, res.status || 500);
   }
   const blob = await res.blob();
   const url = URL.createObjectURL(blob);

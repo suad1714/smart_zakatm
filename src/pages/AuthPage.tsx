@@ -23,7 +23,15 @@ export function AuthPage() {
   const [info, setInfo] = useState<string | null>(null);
 
   const params = new URLSearchParams(window.location.search);
-  const explicitRedirect = params.get('redirect');
+  const rawRedirect = params.get('redirect');
+  const safeRedirect =
+    rawRedirect &&
+    rawRedirect.startsWith('/') &&
+    !rawRedirect.startsWith('//') &&
+    rawRedirect !== '/login' &&
+    rawRedirect !== '/register'
+      ? rawRedirect
+      : null;
 
   const handleSuccessAuth = (loggedInUser: User, sessionToken?: string) => {
     if (sessionToken) {
@@ -39,8 +47,15 @@ export function AuthPage() {
       caps.includes('super_admin') ||
       caps.includes('volunteer_coordinator') ||
       caps.includes('blood_coordinator');
-    const defaultTarget = isStaff ? '/admin' : '/dashboard';
-    navigate(explicitRedirect || defaultTarget);
+
+    if (isStaff) {
+      const staffTarget = safeRedirect && safeRedirect !== '/dashboard' ? safeRedirect : '/admin';
+      navigate(staffTarget);
+      return;
+    }
+
+    const memberTarget = safeRedirect && !safeRedirect.startsWith('/admin') ? safeRedirect : '/';
+    navigate(memberTarget);
   };
 
   const handleLoginSubmit = async (e: React.FormEvent) => {

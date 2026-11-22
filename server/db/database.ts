@@ -18,14 +18,53 @@ export function getDb(): DatabaseSync {
   const db = new DatabaseSync(dbPath);
   db.exec('PRAGMA foreign_keys = ON;');
   db.exec('PRAGMA journal_mode = WAL;');
+  db.exec('PRAGMA busy_timeout = 5000;');
 
   initializeSchema(db);
+  ensureSchemaMigrations(db);
   seedInitialData(db);
   ensureApprovedKnowledgeItems(db);
   ensureCommunityModulesSeeded(db);
+  ensureOperationsModulesSeeded(db);
 
   dbInstance = db;
   return db;
+}
+
+export function createDatabaseBackup(): {
+  filename: string;
+  sizeBytes: number;
+  createdAt: string;
+  mode: 'sqlite_file' | 'in_memory';
+} {
+  const createdAt = new Date().toISOString();
+  const dbPath = serverConfig.sqliteDbPath;
+  if (dbPath === ':memory:') {
+    return {
+      filename: 'in-memory-snapshot',
+      sizeBytes: 0,
+      createdAt,
+      mode: 'in_memory',
+    };
+  }
+  const db = getDb();
+  const backupDir = path.resolve(path.dirname(path.resolve(dbPath)), 'backups');
+  fs.mkdirSync(backupDir, { recursive: true });
+  const stamp = createdAt.replace(/[:.]/g, '-');
+  const filename = `manobshetu-backup-${stamp}.db`;
+  const targetPath = path.resolve(backupDir, filename);
+  if (!targetPath.startsWith(backupDir + path.sep)) {
+    throw new Error('Invalid backup path.');
+  }
+  const escaped = targetPath.replace(/'/g, "''");
+  db.exec(`VACUUM INTO '${escaped}'`);
+  const stat = fs.statSync(targetPath);
+  return {
+    filename,
+    sizeBytes: stat.size,
+    createdAt,
+    mode: 'sqlite_file',
+  };
 }
 
 export function resetDbForTests(db: DatabaseSync): void {
@@ -492,7 +531,147 @@ function initializeSchema(db: DatabaseSync): void {
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
+
+    -- Operational Extensions: Volunteer Categories, Teams, QR Attendance & Verified Certificates
+    CREATE TABLE IF NOT EXISTS volunteer_categories (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT UNIQUE NOT NULL,
+      name_bn TEXT NOT NULL DEFAULT '',
+      description TEXT NOT NULL DEFAULT '',
+      is_active INTEGER NOT NULL DEFAULT 1,
+      sort_order INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS volunteer_teams (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT UNIQUE NOT NULL,
+      description TEXT NOT NULL DEFAULT '',
+      objective TEXT NOT NULL DEFAULT '',
+      leader_volunteer_id INTEGER REFERENCES volunteer_profiles(id) ON DELETE SET NULL,
+      coordinator_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      is_active INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS volunteer_team_members (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      team_id INTEGER NOT NULL REFERENCES volunteer_teams(id) ON DELETE CASCADE,
+      volunteer_id INTEGER NOT NULL REFERENCES volunteer_profiles(id) ON DELETE CASCADE,
+      role_title TEXT NOT NULL DEFAULT 'Member',
+      joined_at TEXT NOT NULL,
+      UNIQUE(team_id, volunteer_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS volunteer_attendance_tokens (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      opportunity_id INTEGER NOT NULL REFERENCES volunteer_opportunities(id) ON DELETE CASCADE,
+      token_code TEXT UNIQUE NOT NULL,
+      action_type TEXT NOT NULL DEFAULT 'check_in',
+      expires_at TEXT NOT NULL,
+      created_by INTEGER NOT NULL REFERENCES users(id),
+      is_active INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS volunteer_certificates (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      certificate_code TEXT UNIQUE NOT NULL,
+      volunteer_id INTEGER NOT NULL REFERENCES volunteer_profiles(id) ON DELETE CASCADE,
+      opportunity_id INTEGER REFERENCES volunteer_opportunities(id) ON DELETE SET NULL,
+      certificate_type TEXT NOT NULL DEFAULT 'Volunteer Participation Certificate',
+      title TEXT NOT NULL,
+      verified_hours REAL NOT NULL DEFAULT 0,
+      issued_by INTEGER NOT NULL REFERENCES users(id),
+      issued_at TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'active'
+    );
+
+    -- Operational Extensions: Verified Hospital & Blood Bank Directory + Blood Donation Camps
+    CREATE TABLE IF NOT EXISTS hospitals (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT UNIQUE NOT NULL,
+      division TEXT NOT NULL,
+      district TEXT NOT NULL,
+      upazila TEXT NOT NULL DEFAULT '',
+      address TEXT NOT NULL,
+      contact_phone TEXT NOT NULL,
+      website TEXT NOT NULL DEFAULT '',
+      has_blood_bank INTEGER NOT NULL DEFAULT 1,
+      blood_bank_notes TEXT NOT NULL DEFAULT '',
+      verification_status TEXT NOT NULL DEFAULT 'verified',
+      last_verified_at TEXT NOT NULL,
+      is_active INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS blood_donation_camps (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      camp_code TEXT UNIQUE NOT NULL,
+      title TEXT NOT NULL,
+      description TEXT NOT NULL DEFAULT '',
+      organizer TEXT NOT NULL,
+      venue TEXT NOT NULL,
+      district TEXT NOT NULL,
+      division TEXT NOT NULL DEFAULT 'Dhaka',
+      camp_date TEXT NOT NULL,
+      start_time TEXT NOT NULL,
+      end_time TEXT NOT NULL,
+      registration_deadline TEXT NOT NULL,
+      available_slots INTEGER NOT NULL DEFAULT 50,
+      contact_phone TEXT NOT NULL,
+      eligibility_guidance TEXT NOT NULL DEFAULT 'Final screening and medical eligibility are determined on-site by licensed medical staff.',
+      status TEXT NOT NULL DEFAULT 'published',
+      created_by INTEGER NOT NULL REFERENCES users(id),
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS blood_camp_registrations (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      camp_id INTEGER NOT NULL REFERENCES blood_donation_camps(id) ON DELETE CASCADE,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      full_name TEXT NOT NULL,
+      blood_group TEXT NOT NULL,
+      phone TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'confirmed',
+      created_at TEXT NOT NULL,
+      UNIQUE(camp_id, user_id)
+    );
+
+    -- Persistent Rate Limiting Store (survives server restarts)
+    CREATE TABLE IF NOT EXISTS rate_limit_buckets (
+      bucket_key TEXT PRIMARY KEY,
+      count INTEGER NOT NULL DEFAULT 0,
+      reset_at INTEGER NOT NULL
+    );
+
+    -- Performance & Integrity Indexes
+    CREATE INDEX IF NOT EXISTS idx_sessions_user_expires ON sessions(user_id, expires_at);
+    CREATE INDEX IF NOT EXISTS idx_otp_contact_purpose ON otp_codes(contact, purpose, used);
+    CREATE INDEX IF NOT EXISTS idx_donations_user_status_date ON donations(user_id, status, date);
+    CREATE INDEX IF NOT EXISTS idx_donations_status_date ON donations(status, date);
+    CREATE INDEX IF NOT EXISTS idx_allocations_donation ON allocations(donation_id);
+    CREATE INDEX IF NOT EXISTS idx_audit_logs_created ON audit_logs(created_at);
+    CREATE INDEX IF NOT EXISTS idx_rate_limit_reset ON rate_limit_buckets(reset_at);
   `);
+}
+
+function ensureColumnExists(db: DatabaseSync, table: string, column: string, definition: string): void {
+  const cols = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
+  if (!cols.some((c) => c.name === column)) {
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+  }
+}
+
+function ensureSchemaMigrations(db: DatabaseSync): void {
+  ensureColumnExists(db, 'donations', 'refunded_at', 'TEXT');
+  ensureColumnExists(db, 'donations', 'refund_reason', 'TEXT');
+  ensureColumnExists(db, 'donations', 'reconciled_at', 'TEXT');
+  ensureColumnExists(db, 'donations', 'reconciled_by', 'INTEGER');
+  ensureColumnExists(db, 'zakat_calculations', 'business_assets', 'INTEGER NOT NULL DEFAULT 0');
 }
 
 function seedInitialData(db: DatabaseSync): void {
@@ -1298,6 +1477,189 @@ function ensureCommunityModulesSeeded(db: DatabaseSync): void {
         `INSERT INTO notifications (user_id, category, title, message, link_path, channel, status, created_at)
          VALUES (?, 'volunteer', 'Volunteer assignment confirmed', 'You are assigned to the Registration Team for Dhaka Community Food Distribution Program on 2026-12-18.', '/volunteers?tab=dashboard', 'in_app', 'unread', ?)`,
       ).run(rahim.id, now);
+    }
+  }
+}
+
+function ensureOperationsModulesSeeded(db: DatabaseSync): void {
+  const now = new Date().toISOString();
+  const admin = db.prepare(`SELECT id FROM users WHERE role = 'admin' ORDER BY id ASC LIMIT 1`).get() as
+    | { id: number }
+    | undefined;
+  const adminId = admin?.id ?? 1;
+
+  // 1. Seed 14 official Volunteer Categories
+  const existingCats = db.prepare(`SELECT COUNT(*) as cnt FROM volunteer_categories`).get() as { cnt: number };
+  if (existingCats.cnt === 0) {
+    const categories: [string, string, string][] = [
+      ['Event Management', 'ইভেন্ট ম্যানেজমেন্ট', 'Coordinate on-site logistics, registration desks, and community drives.'],
+      ['Community Outreach', 'কমিউনিটি আউটরিচ', 'Connect families, local leaders, and beneficiaries across districts.'],
+      ['Fundraising', 'তহবিল সংগ্রহ', 'Support transparent humanitarian campaigns and donor awareness.'],
+      ['Medical Assistance', 'চিকিৎসা সহায়তা', 'Assist patients, hospital navigation, and verified clinic camps.'],
+      ['Blood Donation Coordination', 'রক্তদান সমন্বয়', 'Coordinate urgent donor matching, camps, and hospital follow-ups.'],
+      ['Food Distribution', 'খাদ্য বিতরণ', 'Pack and deliver essential nutrition parcels to vulnerable households.'],
+      ['Education Support', 'শিক্ষা সহায়তা', 'Mentor students and organize learning materials for underserved schools.'],
+      ['Digital Marketing', 'ডিজিটাল মার্কেটিং', 'Promote verified relief appeals and volunteer opportunities responsibly.'],
+      ['Photography and Videography', 'ফটোগ্রাফি ও ভিডিওগ্রাফি', 'Document verified impact respectfully while preserving dignity.'],
+      ['Research and Documentation', 'গবেষণা ও ডকুমেন্টেশন', 'Compile district needs assessments and transparent field reports.'],
+      ['Technical Support', 'কারিগরি সহায়তা', 'Assist digital check-in desks, data entry, and platform operations.'],
+      ['Public Relations', 'জনসংযোগ', 'Coordinate partner institutions, hospitals, and community media.'],
+      ['Administrative Support', 'প্রশাসনিক সহায়তা', 'Maintain beneficiary checklists, schedules, and verification logs.'],
+      ['Logistics and Operations', 'লজিস্টিকস ও অপারেশনস', 'Manage supply transport, warehouse inventory, and rapid dispatch.'],
+    ];
+    const insertCat = db.prepare(
+      `INSERT OR IGNORE INTO volunteer_categories (name, name_bn, description, is_active, sort_order, created_at)
+       VALUES (?, ?, ?, 1, ?, ?)`,
+    );
+    categories.forEach(([name, nameBn, desc], idx) => {
+      insertCat.run(name, nameBn, desc, idx + 1, now);
+    });
+  }
+
+  // 2. Seed initial Volunteer Teams & assign approved volunteers
+  const existingTeams = db.prepare(`SELECT COUNT(*) as cnt FROM volunteer_teams`).get() as { cnt: number };
+  if (existingTeams.cnt === 0) {
+    const rahimVol = db
+      .prepare(`SELECT id FROM volunteer_profiles WHERE status = 'approved' ORDER BY id ASC LIMIT 1`)
+      .get() as { id: number } | undefined;
+
+    const t1 = db
+      .prepare(
+        `INSERT INTO volunteer_teams (name, description, objective, leader_volunteer_id, coordinator_user_id, is_active, created_at, updated_at)
+         VALUES ('Dhaka Relief & Food Logistics Team', 'Rapid field distribution and household parcel packing across Dhaka North and South.', 'Deliver verified monthly food and Zakat parcels with dignified beneficiary check-in.', ?, ?, 1, ?, ?)`,
+      )
+      .run(rahimVol?.id ?? null, adminId, now, now);
+
+    db.prepare(
+      `INSERT INTO volunteer_teams (name, description, objective, leader_volunteer_id, coordinator_user_id, is_active, created_at, updated_at)
+       VALUES ('Emergency Blood & Hospital Desk Team', 'Supports verified hospital blood camps, donor reception, and emergency logistics.', 'Assist hospital coordinators during scheduled camps and urgent blood requests.', NULL, ?, 1, ?, ?)`,
+    ).run(adminId, now, now);
+
+    if (rahimVol) {
+      db.prepare(
+        `INSERT OR IGNORE INTO volunteer_team_members (team_id, volunteer_id, role_title, joined_at)
+         VALUES (?, ?, 'Team Leader', ?)`,
+      ).run(t1.lastInsertRowid, rahimVol.id, now);
+    }
+  }
+
+  // 3. Seed Verified Hospital & Blood Bank Directory (real Bangladesh reference hospitals — no fabricated live inventory)
+  const existingHospitals = db.prepare(`SELECT COUNT(*) as cnt FROM hospitals`).get() as { cnt: number };
+  if (existingHospitals.cnt === 0) {
+    const hospitals = [
+      ['Dhaka Medical College Hospital (DMCH)', 'Dhaka', 'Dhaka', 'Ramna', 'Secretariat Road, Ramna, Dhaka 1000', '+8802-55165088', 'https://dmch.gov.bd', 1, '24/7 Transfusion Medicine Department & Blood Bank — crossmatch required on-site.'],
+      ['Bangabandhu Sheikh Mujib Medical University (BSMMU)', 'Dhaka', 'Dhaka', 'Shahbagh', 'Shahbagh, Dhaka 1000', '+8802-55165760', 'https://bsmmu.ac.bd', 1, 'Department of Transfusion Medicine — hospital blood bank screening required.'],
+      ['Bangladesh Red Crescent Blood Centre', 'Dhaka', 'Dhaka', 'Mohammadpur', '7/5 Aurongzeb Road, Mohammadpur, Dhaka 1207', '+8802-9116563', 'https://bdrcs.org', 1, 'Licensed voluntary blood transfusion centre — verify stock directly by phone.'],
+      ['Chattogram Medical College Hospital (CMCH)', 'Chattogram', 'Chattogram', 'Panchlaish', 'K.B. Fazlul Kader Road, Panchlaish, Chattogram', '+88031-619400', '', 1, 'Public teaching hospital blood bank — contact hospital desk for eligibility & stock.'],
+      ['Sylhet MAG Osmani Medical College Hospital', 'Sylhet', 'Sylhet', 'Sylhet Sadar', 'Medical Road, Kajolshah, Sylhet 3100', '+880821-713667', '', 1, 'Regional referral transfusion department — in-person screening required.'],
+      ['Rajshahi Medical College Hospital (RMCH)', 'Rajshahi', 'Rajshahi', 'Rajpara', 'Laxmipur, Rajshahi 6100', '+880721-772150', '', 1, 'Regional hospital blood bank — direct hospital verification required.'],
+    ] as const;
+
+    const insHosp = db.prepare(
+      `INSERT OR IGNORE INTO hospitals (
+        name, division, district, upazila, address, contact_phone, website,
+        has_blood_bank, blood_bank_notes, verification_status, last_verified_at, is_active, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'verified', ?, 1, ?, ?)`,
+    );
+    for (const h of hospitals) {
+      insHosp.run(h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7], h[8], now, now, now);
+    }
+  }
+
+  // 4. Seed Upcoming Blood Donation Camps
+  const existingCamps = db.prepare(`SELECT COUNT(*) as cnt FROM blood_donation_camps`).get() as { cnt: number };
+  if (existingCamps.cnt === 0) {
+    db.prepare(
+      `INSERT INTO blood_donation_camps (
+        camp_code, title, description, organizer, venue, district, division,
+        camp_date, start_time, end_time, registration_deadline, available_slots,
+        contact_phone, eligibility_guidance, status, created_by, created_at, updated_at
+      ) VALUES
+        ('CMP-1001', 'Dhaka Winter Voluntary Blood Donation Camp', 'Organized voluntary blood donation drive in partnership with licensed hospital transfusion staff. Light refreshments and medical screening provided on-site.', 'Manobshetu Blood Network', 'Dhanmondi Community Hall, Road 27, Dhaka', 'Dhaka', 'Dhaka', '2026-12-12', '09:30', '16:00', '2026-12-11', 60, '+8801711000012', 'Must be 18–60 years old, weight ≥ 50kg, and cleared by on-site medical staff.', 'published', ?, ?, ?),
+        ('CMP-1002', 'Chattogram University & Community Blood Drive', 'Campus and neighborhood voluntary donor camp supporting regional thalassemia and emergency trauma wards.', 'Manobshetu Chattogram Volunteers', 'Panchlaish Community Centre, Chattogram', 'Chattogram', 'Chattogram', '2026-12-22', '10:00', '16:30', '2026-12-21', 45, '+8801711000012', 'Final donor screening, hemoglobin check, and interval clearance performed by clinical team.', 'published', ?, ?, ?)`,
+    ).run(adminId, now, now, adminId, now, now);
+  }
+
+  // 5. Ensure at least 1 verified attendance record + verified certificate for VOL-1001 (only if none exist)
+  const existingCerts = db.prepare(`SELECT COUNT(*) as cnt FROM volunteer_certificates`).get() as { cnt: number };
+  if (existingCerts.cnt === 0) {
+    const rahimVol = db
+      .prepare(`SELECT id, user_id FROM volunteer_profiles WHERE volunteer_code = 'VOL-1001' LIMIT 1`)
+      .get() as { id: number; user_id: number } | undefined;
+    const firstOpp = db
+      .prepare(`SELECT id, title FROM volunteer_opportunities ORDER BY id ASC LIMIT 1`)
+      .get() as { id: number; title: string } | undefined;
+
+    if (rahimVol && firstOpp) {
+      // Check if an attendance row for Rahim already exists with approved hours
+      const approvedRow = db
+        .prepare(
+          `SELECT COALESCE(SUM(approved_hours), 0) as hrs FROM volunteer_attendance WHERE volunteer_id = ? AND review_status = 'approved'`,
+        )
+        .get(rahimVol.id) as { hrs: number };
+
+      let verifiedHrs = Number(approvedRow.hrs || 0);
+      if (verifiedHrs <= 0) {
+        // Check if Rahim has an assignment we can leave upcoming, and create a completed historical verified opportunity/record if needed
+        const histOpp = db
+          .prepare(`SELECT id FROM volunteer_opportunities WHERE title = 'Mirpur Emergency Relief Distribution' LIMIT 1`)
+          .get() as { id: number } | undefined;
+
+        let histOppId = histOpp?.id;
+        if (!histOppId) {
+          const insOpp = db
+            .prepare(
+              `INSERT INTO volunteer_opportunities (
+                title, description, category, location, district, area, event_date, start_time, end_time,
+                required_volunteers, required_skills, eligibility, application_deadline, responsibilities,
+                coordinator_name, coordinator_phone, coordinator_email, shifts_json, teams_json,
+                status, related_blood_camp, created_by, created_at, updated_at
+              ) VALUES (
+                'Mirpur Emergency Relief Distribution',
+                'Completed family food parcel and medical voucher distribution across Mirpur Section 10 & 12.',
+                'Food Distribution', 'Mirpur 10 Community Ground', 'Dhaka', 'Mirpur',
+                '2026-10-15', '09:00', '14:00', 12, 'Team coordination, Crowd management',
+                'Approved volunteers', '2026-10-12', 'Beneficiary verification and food parcel distribution',
+                'Tariqul Hasan', '+8801711000011', 'vol.coord@manobshetu.org',
+                '["09:00-14:00 Full Shift"]', '["Distribution Desk", "Registration Team"]',
+                'completed', 0, ?, ?, ?
+              )`,
+            )
+            .run(adminId, now, now);
+          histOppId = Number(insOpp.lastInsertRowid);
+        }
+
+        const appRes = db
+          .prepare(
+            `INSERT INTO volunteer_applications (opportunity_id, volunteer_id, user_id, message, selected_shift, status, reviewed_by, reviewed_at, created_at, updated_at)
+             VALUES (?, ?, ?, 'Ready to assist with distribution desk.', '09:00-14:00 Full Shift', 'approved', ?, ?, ?, ?)`,
+          )
+          .run(histOppId, rahimVol.id, rahimVol.user_id, adminId, now, now, now);
+
+        const asgRes = db
+          .prepare(
+            `INSERT INTO volunteer_assignments (opportunity_id, application_id, volunteer_id, user_id, team_name, role_notes, assigned_by, created_at)
+             VALUES (?, ?, ?, ?, 'Distribution Desk', 'Led beneficiary voucher verification desk.', ?, ?)`,
+          )
+          .run(histOppId, appRes.lastInsertRowid, rahimVol.id, rahimVol.user_id, adminId, now);
+
+        db.prepare(
+          `INSERT INTO volunteer_attendance (
+            assignment_id, opportunity_id, volunteer_id, user_id, check_in_at, check_out_at,
+            submitted_hours, approved_hours, completion_report, attendance_status, review_status,
+            reviewed_by, review_note, reviewed_at, updated_at
+          ) VALUES (?, ?, ?, ?, '2026-10-15T09:00:00.000Z', '2026-10-15T14:00:00.000Z', 5.0, 5.0,
+            'Distributed 140 verified family nutrition parcels smoothly.', 'completed', 'approved', ?, 'Verified by field coordinator.', ?, ?)`,
+        ).run(asgRes.lastInsertRowid, histOppId, rahimVol.id, rahimVol.user_id, adminId, now, now);
+
+        verifiedHrs = 5.0;
+
+        db.prepare(
+          `INSERT INTO volunteer_certificates (
+            certificate_code, volunteer_id, opportunity_id, certificate_type, title, verified_hours, issued_by, issued_at, status
+          ) VALUES ('CERT-2026-1001', ?, ?, 'Event Participation Certificate', 'Mirpur Emergency Relief Distribution', ?, ?, ?, 'active')`,
+        ).run(rahimVol.id, histOppId, verifiedHrs, adminId, now);
+      }
     }
   }
 }

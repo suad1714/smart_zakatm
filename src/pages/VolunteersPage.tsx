@@ -19,6 +19,7 @@ import {
   VolunteerOpportunity,
   VolunteerProfile,
 } from '../domain/volunteer';
+import { VolunteerCredentialsSection } from '../components/VolunteerCredentialsSection';
 
 interface VolunteerDashboardPayload {
   profile: VolunteerProfile | null;
@@ -1076,6 +1077,15 @@ export function VolunteersPage() {
                   </button>
                 </form>
               )}
+
+              {/* DIGITAL VOLUNTEER ID, QR ATTENDANCE CHECK-IN/OUT & VERIFIED CERTIFICATES */}
+              <VolunteerCredentialsSection
+                profile={dash.profile}
+                approvedHours={dash.stats.approvedHours}
+                language={language}
+                onNavigate={navigate}
+                onAttendanceUpdated={loadDashboard}
+              />
             </>
           )}
         </div>

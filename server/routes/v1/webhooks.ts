@@ -7,9 +7,13 @@ import {
 
 const router = Router();
 
+interface RawBodyRequest extends Express.Request {
+  rawBody?: string;
+}
+
 router.post('/payments/:provider', (req, res) => {
   const signature = req.header('x-webhook-signature');
-  const rawPayload = JSON.stringify(req.body ?? {});
+  const rawPayload = (req as unknown as RawBodyRequest).rawBody ?? JSON.stringify(req.body ?? {});
 
   if (!verifyWebhookSignature(rawPayload, signature)) {
     res.status(401).json({

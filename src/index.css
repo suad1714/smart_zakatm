@@ -2,8 +2,8 @@
 
 @layer base {
   :root {
-    --font-display: 'Fraunces', 'Hind Siliguri', Georgia, serif;
-    --font-sans: 'DM Sans', 'Hind Siliguri', system-ui, -apple-system, sans-serif;
+    --font-display: 'Nunito Sans', 'Hind Siliguri', system-ui, -apple-system, sans-serif;
+    --font-sans: 'Nunito Sans', 'Hind Siliguri', system-ui, -apple-system, sans-serif;
     --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
   }
 
@@ -21,18 +21,25 @@
 
   h1, h2 {
     font-family: var(--font-display);
-    font-variation-settings: 'SOFT' 20, 'WONK' 0;
     text-wrap: balance;
   }
 
   h3 {
     text-wrap: balance;
   }
+
+  a:focus-visible,
+  button:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible {
+    outline: 2px solid #2F5241;
+    outline-offset: 2px;
+  }
 }
 
 .font-display {
   font-family: var(--font-display);
-  font-variation-settings: 'SOFT' 20, 'WONK' 0;
 }
 
 .tabular-nums {

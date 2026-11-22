@@ -11,7 +11,6 @@ import {
   confirmCompletedDonationByCoordinator,
   correctDonationRecordByAdmin,
   createBloodRequest,
-  exportBloodCsv,
   findMatchingDonorsForRequest,
   getBloodAdminOverview,
   getBloodDonorDashboard,
@@ -26,6 +25,19 @@ import {
   updateBloodRequestByRequester,
   updateDonorVerificationByAdmin,
 } from '../../services/bloodService';
+import {
+  createBloodCamp,
+  createHospital,
+  listBloodCamps,
+  listHospitals,
+  listPublicVerifiedBloodRequests,
+  OperationsServiceError,
+  registerForBloodCamp,
+} from '../../services/operationsService';
+import {
+  generateBloodDonationsCsvReport,
+  generateBloodNetworkReportPdf,
+} from '../../services/reportService';
 
 const router = Router();
 
@@ -36,7 +48,7 @@ const writeLimiter = createRateLimiter({
 });
 
 function handleErr(res: Response, err: unknown, fallback: string) {
-  if (err instanceof BloodServiceError) {
+  if (err instanceof BloodServiceError || err instanceof OperationsServiceError) {
     res.status(err.status).json({ error: { code: err.code, message: err.message } });
     return;
   }
@@ -265,20 +277,108 @@ router.patch(
   },
 );
 
-router.get(
-  '/admin/export',
-  requireCapability('blood_coordinator'),
-  (req: AuthenticatedRequest, res) => {
-    try {
-      const kind = req.query.kind === 'requests' ? 'requests' : 'donors';
-      const csv = exportBloodCsv(kind);
-      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-      res.setHeader('Content-Disposition', `attachment; filename="blood-${kind}-export.csv"`);
-      res.send(csv);
-    } catch (err) {
-      handleErr(res, err, 'Unable to export blood donation records.');
-    }
-  },
-);
+// Public Privacy-Safe Verified Blood Requests, Hospital Directory & Donation Camps
+router.get('/requests/public', (_req, res) => {
+  try {
+    res.json({ requests: listPublicVerifiedBloodRequests() });
+  } catch (err) {
+    handleErr(res, err, 'Unable to load verified emergency blood requests.');
+  }
+});
+
+router.get('/hospitals', (req: AuthenticatedRequest, res) => {
+  try {
+    const isCoord = userHasCapability(req.user, 'blood_coordinator');
+    res.json({
+      hospitals: listHospitals({
+        division: typeof req.query.division === 'string' ? req.query.division : undefined,
+        district: typeof req.query.district === 'string' ? req.query.district : undefined,
+        search: typeof req.query.search === 'string' ? req.query.search : undefined,
+        includeInactive: isCoord && req.query.all === 'true',
+      }),
+    });
+  } catch (err) {
+    handleErr(res, err, 'Unable to load hospital directory.');
+  }
+});
+
+router.post('/admin/hospitals', requireCapability('blood_coordinator'), writeLimiter, (req: AuthenticatedRequest, res) => {
+  try {
+    const hospital = createHospital(req.user!.id, req.body ?? {});
+    res.status(201).json({ hospital });
+  } catch (err) {
+    handleErr(res, err, 'Unable to add hospital.');
+  }
+});
+
+router.get('/camps', (req: AuthenticatedRequest, res) => {
+  try {
+    const isCoord = userHasCapability(req.user, 'blood_coordinator');
+    res.json({ camps: listBloodCamps(req.user?.id, isCoord && req.query.all === 'true') });
+  } catch (err) {
+    handleErr(res, err, 'Unable to load blood donation camps.');
+  }
+});
+
+router.post('/camps/:id/register', requireAuth, writeLimiter, (req: AuthenticatedRequest, res) => {
+  try {
+    const camp = registerForBloodCamp(req.user!.id, Number(req.params.id), req.body ?? {});
+    res.status(201).json({ camp });
+  } catch (err) {
+    handleErr(res, err, 'Unable to register for blood donation camp.');
+  }
+});
+
+router.post('/admin/camps', requireCapability('blood_coordinator'), writeLimiter, (req: AuthenticatedRequest, res) => {
+  try {
+    const camp = createBloodCamp(req.user!.id, req.body ?? {});
+    res.status(201).json({ camp });
+  } catch (err) {
+    handleErr(res, err, 'Unable to create blood donation camp.');
+  }
+});
+
+// Proper Executive Reports (Structured Excel CSV + Branded A4 PDF)
+router.get('/admin/export', requireCapability('blood_coordinator'), (req: AuthenticatedRequest, res) => {
+  try {
+    const kind =
+      req.query.kind === 'requests'
+        ? 'requests'
+        : req.query.kind === 'donors'
+          ? 'donors'
+          : 'donations';
+    const csv = generateBloodDonationsCsvReport(req.user?.name || 'Blood Coordinator', kind);
+    const dateTag = new Date().toISOString().slice(0, 10);
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="Manobshetu-Blood-${kind}-Report-${dateTag}.csv"`);
+    res.send(csv);
+  } catch (err) {
+    handleErr(res, err, 'Unable to export blood donation report.');
+  }
+});
+
+router.get('/admin/export-donations', requireCapability('blood_coordinator'), (req: AuthenticatedRequest, res) => {
+  try {
+    const csv = generateBloodDonationsCsvReport(req.user?.name || 'Blood Coordinator', 'donations');
+    const dateTag = new Date().toISOString().slice(0, 10);
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="Manobshetu-Blood-Donations-Report-${dateTag}.csv"`);
+    res.send(csv);
+  } catch (err) {
+    handleErr(res, err, 'Unable to export blood donations report.');
+  }
+});
+
+router.get('/admin/export-report.pdf', requireCapability('blood_coordinator'), async (req: AuthenticatedRequest, res) => {
+  try {
+    const pdf = await generateBloodNetworkReportPdf(req.user?.name || 'Blood Coordinator');
+    const dateTag = new Date().toISOString().slice(0, 10);
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="Manobshetu-Blood-Network-Report-${dateTag}.pdf"`);
+    res.send(pdf);
+  } catch (err) {
+    handleErr(res, err, 'Unable to generate Blood Network PDF report.');
+  }
+});
 
 export default router;

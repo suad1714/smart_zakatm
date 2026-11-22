@@ -37,6 +37,16 @@ export function Layout({ children }: { children: React.ReactNode }) {
           path: '/cases',
         },
         {
+          label: language === 'bn' ? 'স্বচ্ছতা খতিয়ান' : 'Transparency Ledger',
+          desc: language === 'bn' ? 'সরাসরি যাচাইকৃত বণ্টন ও প্রভাব' : 'Live verified funds & impact',
+          path: '/transparency',
+        },
+        {
+          label: language === 'bn' ? 'রেকর্ড যাচাই' : 'Verify Record',
+          desc: language === 'bn' ? 'রসিদ, সনদ ও রক্তের অনুরোধ যাচাই' : 'Verify receipts, IDs & certificates',
+          path: '/verify',
+        },
+        {
           label: t.nav.assistant,
           desc: language === 'bn' ? 'যাকাত বিষয়ক সাধারণ নির্দেশনা' : 'AI Zakat guidance & Q&A',
           path: '/assistant',
@@ -69,6 +79,16 @@ export function Layout({ children }: { children: React.ReactNode }) {
           path: '/history',
         },
         {
+          label: language === 'bn' ? 'স্বচ্ছতা খতিয়ান' : 'Transparency Ledger',
+          desc: language === 'bn' ? 'সরাসরি যাচাইকৃত বণ্টন ও প্রভাব' : 'Live verified funds & impact',
+          path: '/transparency',
+        },
+        {
+          label: language === 'bn' ? 'রেকর্ড যাচাই' : 'Verify Record',
+          desc: language === 'bn' ? 'রসিদ, সনদ ও রক্তের অনুরোধ যাচাই' : 'Verify receipts, IDs & certificates',
+          path: '/verify',
+        },
+        {
           label: t.nav.assistant,
           desc: language === 'bn' ? 'যাকাত বিষয়ক সাধারণ নির্দেশনা' : 'AI Zakat guidance & Q&A',
           path: '/assistant',
@@ -81,6 +101,8 @@ export function Layout({ children }: { children: React.ReactNode }) {
     currentPath.startsWith('/cases') ||
     currentPath.startsWith('/history') ||
     currentPath.startsWith('/planner') ||
+    currentPath.startsWith('/transparency') ||
+    currentPath.startsWith('/verify') ||
     currentPath.startsWith('/assistant') ||
     currentPath.startsWith('/pay') ||
     currentPath.startsWith('/receipt');
@@ -116,9 +138,22 @@ export function Layout({ children }: { children: React.ReactNode }) {
   const zakatLabel = language === 'bn' ? 'যাকাত ও দান' : 'Zakat & Donations';
   const volunteerLabel = language === 'bn' ? 'স্বেচ্ছাসেবক ব্যবস্থাপনা' : 'Volunteer Management';
   const bloodLabel = language === 'bn' ? 'রক্তদান নেটওয়ার্ক' : 'Blood Donation Network';
+  const signInPath =
+    currentPath &&
+    currentPath !== '/' &&
+    currentPath !== '/login' &&
+    currentPath !== '/register'
+      ? `/login?redirect=${encodeURIComponent(currentPath)}`
+      : '/login';
 
   return (
     <div className="min-h-screen flex flex-col bg-[#F7F5F0] text-[#1D2B24]">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:px-4 focus:py-2 focus:rounded-xl focus:bg-[#2F5241] focus:text-white focus:text-xs focus:font-semibold focus:shadow-lg"
+      >
+        {language === 'bn' ? 'মূল বিষয়বস্তুতে যান' : 'Skip to main content'}
+      </a>
       <header className="sticky top-0 z-40 bg-[#FAF8F4]/95 backdrop-blur-md border-b border-[#E6E2D8]">
         <div className="max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4 lg:gap-8">
           {/* Zone 1: Clean single-line brand wordmark */}
@@ -314,7 +349,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
             ) : (
               <button
                 type="button"
-                onClick={() => handleNav('/login')}
+                onClick={() => handleNav(signInPath)}
                 className="hidden sm:inline-flex px-5 py-2 text-sm font-semibold rounded-xl bg-[#2F5241] text-white hover:bg-[#244032] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 {t.nav.signIn}
@@ -460,7 +495,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
               ) : (
                 <button
                   type="button"
-                  onClick={() => handleNav('/login')}
+                  onClick={() => handleNav(signInPath)}
                   className="w-full py-2.5 px-4 rounded-xl bg-[#2F5241] text-white text-sm font-semibold text-center cursor-pointer"
                 >
                   {t.nav.signIn}
@@ -471,7 +506,11 @@ export function Layout({ children }: { children: React.ReactNode }) {
         )}
       </header>
 
-      <main className="flex-1 w-full max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10">
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="flex-1 w-full max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10 focus:outline-none"
+      >
         {children}
       </main>
 
@@ -577,6 +616,30 @@ export function Layout({ children }: { children: React.ReactNode }) {
               {language === 'bn' ? 'নির্দেশনা ও গোপনীয়তা' : 'Guidance & Privacy'}
             </p>
             <ul className="space-y-2">
+              <li>
+                <a
+                  href="/transparency"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    handleNav('/transparency');
+                  }}
+                  className="hover:text-[#1D2B24] transition-colors"
+                >
+                  {language === 'bn' ? 'পাবলিক স্বচ্ছতা খতিয়ান' : 'Public Transparency Ledger'}
+                </a>
+              </li>
+              <li>
+                <a
+                  href="/verify"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    handleNav('/verify');
+                  }}
+                  className="hover:text-[#1D2B24] transition-colors"
+                >
+                  {language === 'bn' ? 'রসিদ ও সনদ যাচাই করুন' : 'Verify Receipt / ID / Certificate'}
+                </a>
+              </li>
               <li>
                 <a
                   href="/assistant"

@@ -23,6 +23,7 @@ import {
   DonorAvailabilityStatus,
   DonorContactRequest,
 } from '../domain/blood';
+import { BloodDirectoryAndCampsSection } from '../components/BloodDirectoryAndCampsSection';
 
 interface DonorDashboardPayload {
   profile: BloodDonorProfile | null;
@@ -35,7 +36,7 @@ interface DonorDashboardPayload {
   donationHistory: BloodDonationRecord[];
 }
 
-type BloodTab = 'search' | 'requests' | 'donor';
+type BloodTab = 'search' | 'requests' | 'donor' | 'directory';
 
 const REQ_BADGE: Record<string, string> = {
   pending_review: 'bg-[#F4EBDD] text-[#6B4E21] border-[#D8C7A6]',
@@ -67,7 +68,7 @@ export function BloodDonationPage() {
 
   const initialTab = (() => {
     const t = new URLSearchParams(window.location.search).get('tab');
-    if (t === 'search' || t === 'requests' || t === 'donor') return t;
+    if (t === 'search' || t === 'requests' || t === 'donor' || t === 'directory') return t;
     return 'search';
   })();
 
@@ -403,7 +404,7 @@ export function BloodDonationPage() {
   return (
     <div className="space-y-6">
       {/* Page Header & Tabs */}
-      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
+      <div className="flex flex-col xl:flex-row xl:items-end justify-between gap-4">
         <div>
           <p className="text-xs font-semibold uppercase tracking-wider text-[#3E5F4D]">
             {isBn ? 'মানবসেতু · রক্তদান নেটওয়ার্ক' : 'Community Health · Blood Donation Network'}
@@ -421,14 +422,14 @@ export function BloodDonationPage() {
         <div
           role="tablist"
           aria-label="Blood donation workspace tabs"
-          className="inline-flex flex-wrap gap-1.5 bg-white border border-[#E6E2D8] rounded-2xl p-1.5"
+          className="inline-flex flex-wrap xl:flex-nowrap shrink-0 gap-1 bg-white border border-[#E6E2D8] rounded-2xl p-1.5"
         >
           <button
             type="button"
             role="tab"
             aria-selected={activeTab === 'search'}
             onClick={() => setActiveTab('search')}
-            className={`px-4 py-2 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
+            className={`px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
               activeTab === 'search' ? 'bg-[#3E5F4D] text-white' : 'text-[#43524A] hover:bg-[#F4EBDD]'
             }`}
           >
@@ -439,7 +440,7 @@ export function BloodDonationPage() {
             role="tab"
             aria-selected={activeTab === 'requests'}
             onClick={() => setActiveTab('requests')}
-            className={`px-4 py-2 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
+            className={`px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
               activeTab === 'requests' ? 'bg-[#3E5F4D] text-white' : 'text-[#43524A] hover:bg-[#F4EBDD]'
             }`}
           >
@@ -450,11 +451,22 @@ export function BloodDonationPage() {
             role="tab"
             aria-selected={activeTab === 'donor'}
             onClick={() => setActiveTab('donor')}
-            className={`px-4 py-2 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
+            className={`px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
               activeTab === 'donor' ? 'bg-[#3E5F4D] text-white' : 'text-[#43524A] hover:bg-[#F4EBDD]'
             }`}
           >
             {isBn ? 'আমার রক্তদাতা ড্যাশবোর্ড' : 'My Donor Dashboard'}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'directory'}
+            onClick={() => setActiveTab('directory')}
+            className={`px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
+              activeTab === 'directory' ? 'bg-[#9E2A2B] text-white' : 'text-[#43524A] hover:bg-[#F4EBDD]'
+            }`}
+          >
+            {isBn ? 'ক্যাম্প ও হাসপাতাল ডিরেক্টরি' : 'Camps & Hospitals'}
           </button>
         </div>
       </div>
@@ -748,7 +760,25 @@ export function BloodDonationPage() {
               </button>
             </div>
           )}
+
+          {/* Public Verified Emergency Requests, Blood Donation Camps & Verified Hospital Directory */}
+          <div className="pt-4 border-t border-[#E6E2D8]">
+            <BloodDirectoryAndCampsSection
+              isSignedIn={Boolean(user)}
+              language={language}
+              onNavigate={navigate}
+            />
+          </div>
         </div>
+      )}
+
+      {/* TAB 4: DEDICATED CAMPS, EMERGENCY FEED & HOSPITAL DIRECTORY */}
+      {activeTab === 'directory' && (
+        <BloodDirectoryAndCampsSection
+          isSignedIn={Boolean(user)}
+          language={language}
+          onNavigate={navigate}
+        />
       )}
 
       {/* TAB 2: REQUEST BLOOD & TRACK PROGRESS */}

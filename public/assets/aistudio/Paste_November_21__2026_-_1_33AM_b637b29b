@@ -1,0 +1,1621 @@
+# MASTER IMPLEMENTATION PROMPT
+# MANOBSHETU HUMANITARIAN OPERATIONS SYSTEM
+## Complete Volunteer Management, Blood Donation Network & Central Admin Dashboard
+
+### 1. YOUR ROLE
+
+Act as a senior full-stack software architect, product designer, UI/UX specialist, database architect, cybersecurity engineer and QA engineer.
+
+You are working on my existing Manobshetu / Smart Zakat project, which is built using Google AI Studio.
+
+Your task is to upgrade the existing Volunteer Management and Blood Donation Network sections into two complete, interconnected, professional operational systems.
+
+This is not a simple UI redesign.
+
+I want actual working features, real database operations, user dashboards, administrative workflows, notifications, verification processes, analytics and reporting.
+
+You must work directly with my existing codebase.
+
+Do not create a separate disconnected application.
+
+Do not replace the existing website.
+
+Do not remove working functionality.
+
+---
+
+# 2. PROJECT OBJECTIVES
+
+Transform the existing modules into:
+
+## Module A: Manobshetu Volunteer Network
+
+A complete Volunteer Management System (VMS) that allows people to register, apply for opportunities, receive assignments, participate in activities, track service hours and obtain verified certificates.
+
+## Module B: Manobshetu Blood Network
+
+A complete Blood Donor Discovery and Emergency Response Management System that allows donors to register, recipients to request blood, coordinators to verify requests, the platform to identify potential donors and administrators to monitor the entire process.
+
+## Module C: Central Humanitarian Operations Dashboard
+
+A unified administrative management system that connects volunteers, blood donors, emergency requests, campaigns, hospitals, activities, notifications and operational reports.
+
+All three modules must work together.
+
+---
+
+# 3. BRANDING AND DESIGN SYSTEM
+
+Use the exact existing Manobshetu colour palette:
+
+- #6F8F7B — Sage Green
+- #AFC8B4 — Light Sage
+- #F4EBDD — Warm Ivory
+- #D8C7A6 — Sand Beige
+- #3E5F4D — Deep Forest Green
+
+Design direction:
+
+Premium humanitarian organization + modern operational management platform.
+
+The interface should look:
+- Elegant.
+- Professional.
+- Minimal.
+- Trustworthy.
+- Modern.
+- Organized.
+- Humanitarian.
+
+Use consistent typography, spacing, buttons, forms, cards, tables, status badges and navigation.
+
+Use forest green as the primary brand colour.
+
+Use restrained red accents for blood-related emergency indicators.
+
+Do not redesign the website into a generic dashboard template.
+
+Keep the design consistent with the existing Smart Zakat platform.
+
+Support English and Bangla.
+
+All modules must be fully responsive.
+
+---
+
+# PART 1 — VOLUNTEER MANAGEMENT SYSTEM
+
+# 4. PUBLIC VOLUNTEER PORTAL
+
+Create a dedicated public-facing Volunteer Network page.
+
+The page should include:
+
+1. Hero section.
+2. Introduction to the volunteer program.
+3. Why become a volunteer?
+4. Volunteer categories.
+5. Available opportunities.
+6. Upcoming events.
+7. How volunteering works.
+8. Volunteer impact statistics.
+9. Testimonials where verified.
+10. Frequently asked questions.
+11. Become a Volunteer CTA.
+
+Suggested headline:
+
+"Be the Change. Become a Part of Manobshetu."
+
+Supporting text:
+
+"Join a community of people working together to support vulnerable communities, organize humanitarian activities and create meaningful impact."
+
+Primary CTA:
+Become a Volunteer.
+
+Secondary CTA:
+Explore Opportunities.
+
+Display only verified impact statistics.
+
+---
+
+# 5. VOLUNTEER REGISTRATION AND PROFILE
+
+Build a complete volunteer registration process.
+
+Required fields:
+
+Personal information:
+- Full name.
+- Profile photo.
+- Date of birth where necessary.
+- Email address.
+- Phone number.
+- Gender only if operationally necessary and justified.
+- Present address.
+- Division.
+- District.
+- Upazila.
+
+Education and professional information:
+- University or organization.
+- Department.
+- Student or professional status.
+- Educational background.
+- Professional experience.
+
+Volunteer information:
+- Skills.
+- Areas of expertise.
+- Preferred volunteering categories.
+- Previous volunteering experience.
+- Preferred location.
+- Available days.
+- Available hours.
+- Preferred participation type.
+
+Additional:
+- Emergency contact.
+- Volunteer guidelines agreement.
+- Privacy consent.
+- Communication preferences.
+
+Emergency contact information must never be publicly visible.
+
+Create a unique Volunteer ID for each approved volunteer.
+
+Prevent duplicate accounts and duplicate volunteer profiles.
+
+Allow volunteers to update their profiles.
+
+---
+
+# 6. VOLUNTEER CATEGORIES
+
+Create an administrator-managed category system.
+
+Initial categories:
+
+1. Event Management.
+2. Community Outreach.
+3. Fundraising.
+4. Medical Assistance.
+5. Blood Donation Coordination.
+6. Food Distribution.
+7. Education Support.
+8. Digital Marketing.
+9. Photography and Videography.
+10. Research and Documentation.
+11. Technical Support.
+12. Public Relations.
+13. Administrative Support.
+14. Logistics and Operations.
+
+Administrators must be able to create, edit, activate and deactivate categories.
+
+Do not hardcode all categories into the frontend.
+
+---
+
+# 7. VOLUNTEER OPPORTUNITY MANAGEMENT
+
+Build a complete opportunity publishing system.
+
+Administrators and authorized coordinators should be able to create opportunities with:
+
+- Opportunity title.
+- Description.
+- Category.
+- Cover image.
+- Required skills.
+- Location.
+- Division.
+- District.
+- Upazila.
+- Start date.
+- End date.
+- Working hours.
+- Application deadline.
+- Required number of volunteers.
+- Responsibilities.
+- Eligibility requirements.
+- Assigned coordinator.
+- Event instructions.
+
+Opportunity types:
+
+- One-day events.
+- Long-term volunteering.
+- Emergency volunteering.
+- Remote volunteering.
+- Hospital assistance.
+- Food distribution.
+- Community campaigns.
+- Blood donation camps.
+- Zakat distribution.
+
+Opportunity statuses:
+
+- Draft.
+- Published.
+- Application Closed.
+- Ongoing.
+- Completed.
+- Cancelled.
+
+Public visitors should be able to browse published opportunities.
+
+Authenticated volunteers should be able to apply.
+
+Prevent applications after deadlines or when applications are closed.
+
+---
+
+# 8. VOLUNTEER APPLICATION AND APPROVAL
+
+Build a complete application management system.
+
+Application statuses:
+
+1. Submitted.
+2. Under Review.
+3. Shortlisted.
+4. Approved.
+5. Rejected.
+6. Waitlisted.
+7. Withdrawn.
+
+Administrators and coordinators should be able to:
+
+- View applications.
+- Review applicant profiles.
+- View relevant experience.
+- Filter applicants.
+- Search applicants.
+- Shortlist applicants.
+- Approve applications.
+- Reject applications.
+- Add internal review notes.
+- Assign volunteers to opportunities.
+- Send notifications.
+
+Prevent volunteers from approving their own applications.
+
+Store all important status changes in an audit history.
+
+Send appropriate notifications when an application status changes.
+
+---
+
+# 9. VOLUNTEER DASHBOARD
+
+Create a dedicated volunteer dashboard.
+
+This must be a complete user-facing application area.
+
+Dashboard navigation:
+
+1. Overview.
+2. My Profile.
+3. My Volunteer ID.
+4. Opportunities.
+5. My Applications.
+6. My Assignments.
+7. My Teams.
+8. Attendance.
+9. Service Hours.
+10. Achievements.
+11. Certificates.
+12. Notifications.
+13. Feedback.
+14. Account Settings.
+
+## Dashboard overview
+
+Display:
+
+- Total verified volunteer hours.
+- Completed activities.
+- Upcoming assignments.
+- Pending applications.
+- Approved opportunities.
+- Recent activities.
+- Achievement badges.
+
+Use actual database data.
+
+## My Volunteer ID
+
+Create a professional digital volunteer identity card.
+
+Include:
+
+- Organization logo.
+- Volunteer ID.
+- Volunteer name.
+- Profile photo.
+- Membership status.
+- Issue date.
+- QR code.
+
+The QR code must resolve to a safe verification page and must not expose private information.
+
+Allow approved volunteers to download their digital ID.
+
+## My Applications
+
+Display:
+
+- Opportunity name.
+- Application date.
+- Current status.
+- Coordinator response.
+- Relevant instructions.
+
+## My Assignments
+
+Display:
+
+- Assigned event.
+- Responsibilities.
+- Team.
+- Coordinator.
+- Location.
+- Date and time.
+- Assignment status.
+
+## My Attendance
+
+Display:
+
+- Event name.
+- Check-in time.
+- Check-out time.
+- Verified hours.
+- Attendance status.
+
+## My Achievements
+
+Display:
+
+- Achievement badges.
+- Completed events.
+- Verified service hours.
+- Recognition awards.
+- Volunteer milestones.
+
+## My Certificates
+
+Allow downloading certificates for verified participation.
+
+Certificates must have unique certificate IDs and a public verification mechanism that reveals only the minimum necessary information.
+
+---
+
+# 10. TEAM AND COORDINATOR MANAGEMENT
+
+Build a complete volunteer team management system.
+
+Administrators should be able to:
+
+- Create teams.
+- Set team names.
+- Add descriptions.
+- Assign team leaders.
+- Add volunteers.
+- Remove volunteers.
+- Assign coordinators.
+- Assign responsibilities.
+- Set team objectives.
+- Publish announcements.
+
+Team leaders should be able to:
+
+- View assigned team members.
+- View team assignments.
+- Track assigned tasks.
+- Update task progress.
+- Submit activity reports.
+
+Do not give team leaders unrestricted administrative access.
+
+---
+
+# 11. QR ATTENDANCE MANAGEMENT
+
+Implement a proper QR-based attendance system.
+
+Features:
+
+- Generate event-specific QR codes.
+- Generate secure, time-limited attendance tokens.
+- Volunteer check-in.
+- Volunteer check-out.
+- Attendance history.
+- Coordinator attendance monitoring.
+- Manual correction with reason and audit trail.
+- Automatic working-hour calculation.
+
+Security requirements:
+
+- Prevent duplicate check-ins.
+- Prevent repeated check-outs.
+- Prevent expired QR reuse.
+- Prevent unauthorized attendance submissions.
+- Associate attendance with the correct event and volunteer.
+- Require coordinator approval for exceptional corrections.
+
+Only verified attendance may contribute to verified service hours.
+
+---
+
+# 12. VOLUNTEER CERTIFICATES AND RECOGNITION
+
+Build a professional certificate generation system.
+
+Certificate types:
+
+- Volunteer Participation Certificate.
+- Event Participation Certificate.
+- Long-Term Volunteer Certificate.
+- Outstanding Volunteer Recognition.
+- Volunteer Leadership Certificate.
+
+Requirements:
+
+- Professional PDF layout.
+- Organization branding.
+- Volunteer name.
+- Certificate title.
+- Verified activity.
+- Verified service hours where applicable.
+- Issue date.
+- Unique certificate ID.
+- Authorized signature field.
+- QR verification.
+
+Create a certificate verification page.
+
+Never generate certificates from unverified hours.
+
+Implement:
+
+- Volunteer of the Month.
+- Volunteer achievements.
+- Service-hour milestones.
+- Participation badges.
+- Recognition history.
+
+Leaderboards should be optional and based on verified participation, not self-reported activity.
+
+---
+
+# PART 2 — BLOOD DONATION NETWORK
+
+# 13. PUBLIC BLOOD NETWORK PORTAL
+
+Create a dedicated Manobshetu Blood Network website section.
+
+Hero headline:
+
+"One Donation Can Make a Difference."
+
+Supporting text:
+
+"Connect with potential blood donors, respond to urgent blood requirements and help build a stronger community."
+
+Primary actions:
+
+1. Find Blood Donors.
+2. Request Blood.
+3. Become a Donor.
+4. Track a Request.
+
+Additional sections:
+
+- Blood donation awareness.
+- How the platform works.
+- Blood group information.
+- Verified emergency requests.
+- Upcoming donation camps.
+- Hospital and blood bank directory.
+- Frequently asked questions.
+- Safety guidelines.
+
+Show only verified requests and real donor statistics.
+
+Make the emergency action clearly visible.
+
+---
+
+# 14. BLOOD DONOR REGISTRATION
+
+Build a complete donor registration system.
+
+Blood groups:
+
+- A+
+- A-
+- B+
+- B-
+- AB+
+- AB-
+- O+
+- O-
+
+Registration fields:
+
+- Full name.
+- Profile image, optional.
+- Phone number.
+- Email.
+- Blood group.
+- Division.
+- District.
+- Upazila.
+- Approximate area.
+- Last donation date, if known.
+- Availability.
+- Preferred contact method.
+- Notification preferences.
+- Consent to receive blood requests.
+
+Implement:
+
+- Phone verification.
+- Email verification where configured.
+- Duplicate account prevention.
+- Profile review.
+- Consent management.
+- Availability management.
+
+Do not make the donor's phone number or exact home address publicly accessible.
+
+Verification of identity or contact information must not imply medical eligibility.
+
+---
+
+# 15. BLOOD DONOR DASHBOARD
+
+Create a dedicated dashboard for registered donors.
+
+Dashboard navigation:
+
+1. Overview.
+2. My Donor Profile.
+3. My Blood Group.
+4. Availability.
+5. Incoming Requests.
+6. My Responses.
+7. Donation History.
+8. Notifications.
+9. Privacy and Consent.
+10. Account Settings.
+
+Overview should show:
+
+- Donor verification status.
+- Current availability.
+- Incoming requests.
+- Pending responses.
+- Self-reported donations.
+- Verified donation history.
+
+## Availability controls
+
+Allow donors to select:
+
+- Available.
+- Temporarily Unavailable.
+- Inactive.
+
+Allow temporary unavailability dates.
+
+Allow donors to control notification preferences.
+
+Do not automatically mark a donor medically eligible based on the date of their previous donation.
+
+Qualified medical personnel must determine actual eligibility and donation intervals.
+
+---
+
+# 16. SMART BLOOD DONOR FINDER
+
+Create a professional donor search engine.
+
+Search filters:
+
+- Blood group.
+- Division.
+- District.
+- Upazila.
+- Approximate geographic area.
+- Availability.
+
+Matching criteria:
+
+1. Blood group.
+2. Geographic proximity.
+3. Donor availability.
+4. Donor notification preferences.
+
+Display:
+
+- Approved display name.
+- Blood group.
+- Approximate location.
+- Availability status.
+- Verification status.
+- Contact request option.
+
+Do not publicly expose:
+
+- Personal phone number.
+- Exact residential address.
+- Emergency contact.
+- Medical information.
+- Private donation records.
+
+Allow authorized requesters or coordinators to initiate consent-based contact.
+
+Label results as potential donors, not confirmed medically eligible donors.
+
+---
+
+# 17. EMERGENCY BLOOD REQUEST MANAGEMENT
+
+Create a comprehensive blood request system.
+
+Request fields:
+
+- Patient name or anonymized case reference.
+- Required blood group.
+- Number of units.
+- Hospital name.
+- Hospital address.
+- District.
+- Upazila.
+- Required date.
+- Required time.
+- Requester name.
+- Requester phone.
+- Requester relationship to patient.
+- Supporting documents.
+- Hospital contact details where appropriate.
+- Consent and declaration.
+
+Generate a unique Blood Request ID.
+
+## Request priority
+
+Provide operational urgency categories:
+
+- Emergency.
+- Urgent.
+- Scheduled.
+
+Do not let the urgency label replace actual medical triage.
+
+## Verification workflow
+
+1. Request submitted.
+2. Under verification.
+3. Additional information requested.
+4. Approved.
+5. Published.
+6. Donors notified.
+7. Responses received.
+8. Donation arranged.
+9. Fulfilled.
+10. Closed.
+
+Also support:
+
+- Rejected.
+- Cancelled.
+- Expired.
+
+Administrators must be able to review documents and add internal verification notes.
+
+Only approved requests may appear as verified public requests.
+
+Patient medical documents must never be publicly accessible.
+
+---
+
+# 18. DONOR NOTIFICATION AND RESPONSE SYSTEM
+
+Build an automated donor notification engine.
+
+Notify potential donors according to:
+
+- Blood group matching configuration.
+- Location.
+- Availability.
+- Notification preferences.
+- Consent.
+
+Notification channels:
+
+- In-app notifications.
+- Email.
+- SMS.
+- WhatsApp through approved business integrations.
+
+Do not assume external messaging services are already configured.
+
+Implement provider integration only with approved credentials.
+
+## Donor response options
+
+- I Can Help.
+- Unavailable.
+- Need More Information.
+
+Track:
+
+- Notification sent.
+- Notification delivered where provider supports delivery status.
+- Donor response.
+- Contact outcome.
+- Coordinator follow-up.
+- Donation arrangement.
+
+Implement:
+
+- Notification rate limiting.
+- Duplicate notification prevention.
+- Request closure notifications.
+- Donor opt-out.
+- Notification history.
+
+When a request is fulfilled or closed, stop further unnecessary notifications.
+
+---
+
+# 19. DONATION HISTORY AND HOSPITAL DIRECTORY
+
+## Donation history
+
+Allow donors to record:
+
+- Donation date.
+- Hospital or donation centre.
+- Related request ID.
+- Donation status.
+- Optional supporting evidence.
+
+Distinguish:
+
+- Self-reported donation.
+- Coordinator-reviewed donation.
+- Verified donation.
+
+Do not treat self-reported records as verified.
+
+## Hospital directory
+
+Create an administrator-managed directory.
+
+Fields:
+
+- Hospital name.
+- Address.
+- Division.
+- District.
+- Upazila.
+- Contact number.
+- Website.
+- Blood bank information where verified.
+- Verification status.
+- Last verification date.
+
+Administrators must be able to add, edit, verify and deactivate hospital records.
+
+Never fabricate hospital partnerships or real-time blood inventory.
+
+---
+
+# 20. BLOOD DONATION CAMP MANAGEMENT
+
+Allow administrators to create and manage blood donation camps.
+
+Fields:
+
+- Camp title.
+- Description.
+- Organizer.
+- Location.
+- Hospital or venue.
+- Date.
+- Time.
+- Registration deadline.
+- Available slots.
+- Contact information.
+- Eligibility guidance.
+- Event image.
+
+Features:
+
+- Public event listing.
+- Participant registration.
+- Capacity management.
+- Registration confirmation.
+- Volunteer assignment.
+- QR attendance.
+- Event reports.
+
+---
+
+# PART 3 — CENTRAL ADMIN & OPERATIONS DASHBOARD
+
+# 21. COMPLETE ADMIN DASHBOARD REDESIGN
+
+This is a critical part of the project.
+
+Do not treat the admin dashboard as a simple statistics page.
+
+Build a complete Humanitarian Operations Management System.
+
+It must allow authorized administrators to manage all volunteer and blood donation activities from one central location.
+
+## Admin dashboard layout
+
+Use a professional dashboard with:
+
+- Left sidebar navigation.
+- Top navigation.
+- Search.
+- Notifications.
+- Profile menu.
+- Date filters.
+- Dashboard statistics.
+- Activity feed.
+- Pending approvals.
+- Quick actions.
+- Reports and exports.
+
+The dashboard must be role-aware.
+
+Administrators should only see modules and actions they are authorized to access.
+
+## Main dashboard overview
+
+Display:
+
+### Volunteer statistics
+- Total registered volunteers.
+- Approved volunteers.
+- Pending applications.
+- Active volunteers.
+- Completed activities.
+- Total verified service hours.
+- Volunteers by district.
+- Volunteer category distribution.
+
+### Blood network statistics
+- Total registered donors.
+- Donors by blood group.
+- Available donors.
+- Temporarily unavailable donors.
+- Pending blood requests.
+- Verified emergency requests.
+- Donor responses.
+- Successfully fulfilled requests.
+
+### Operational statistics
+- Active campaigns.
+- Upcoming events.
+- Pending verifications.
+- Pending coordinator actions.
+- Notifications sent.
+- Completed humanitarian activities.
+
+All statistics must be derived from actual database records.
+
+Do not hardcode numbers or use demonstration values in production.
+
+---
+
+# 22. ADMIN SIDEBAR AND MODULES
+
+Create the following administrative navigation.
+
+## A. Overview
+
+- Operational summary.
+- Pending actions.
+- Recent activities.
+- Upcoming events.
+- Emergency alerts.
+- Quick actions.
+
+## B. Volunteer Management
+
+Subsections:
+
+1. All Volunteers.
+2. Pending Registrations.
+3. Volunteer Verification.
+4. Applications.
+5. Opportunities.
+6. Assignments.
+7. Teams.
+8. Team Leaders.
+9. Attendance.
+10. Service Hours.
+11. Certificates.
+12. Achievements.
+13. Feedback.
+14. Volunteer Reports.
+
+## C. Blood Network Management
+
+Subsections:
+
+1. All Donors.
+2. Donor Verification.
+3. Donor Availability.
+4. Donor Search.
+5. Blood Requests.
+6. Emergency Requests.
+7. Request Verification.
+8. Donor Matching.
+9. Donor Responses.
+10. Donation History.
+11. Hospitals.
+12. Blood Banks.
+13. Blood Donation Camps.
+14. Blood Network Reports.
+
+## D. Humanitarian Operations
+
+Subsections:
+
+1. Campaigns.
+2. Humanitarian Events.
+3. Volunteer Assignments.
+4. Emergency Coordination.
+5. Community Activities.
+6. Impact Tracking.
+7. Operational Reports.
+
+## E. Communication Centre
+
+Subsections:
+
+1. Notifications.
+2. Announcements.
+3. Email Templates.
+4. SMS Templates.
+5. Notification History.
+6. Delivery Reports.
+7. Donor Contact Management.
+8. Volunteer Communication.
+
+## F. Reports and Analytics
+
+Subsections:
+
+1. Volunteer Reports.
+2. Blood Network Reports.
+3. Emergency Request Reports.
+4. Donation Camp Reports.
+5. Participation Reports.
+6. District-wise Reports.
+7. Monthly Reports.
+8. Annual Impact Reports.
+9. Export Centre.
+
+## G. System Administration
+
+Subsections:
+
+1. User Management.
+2. Roles and Permissions.
+3. Admin Accounts.
+4. Audit Logs.
+5. System Settings.
+6. Categories.
+7. Locations.
+8. Notification Settings.
+9. Integration Settings.
+10. Security Settings.
+
+---
+
+# 23. ADMINISTRATIVE PERMISSIONS
+
+Implement role-based access control.
+
+Create the following roles:
+
+### Super Administrator
+Full platform-level control.
+
+### System Administrator
+Manages users, settings, access and general operations.
+
+### Volunteer Coordinator
+Manages volunteer applications, opportunities, teams, assignments, attendance and certificates.
+
+### Blood Network Coordinator
+Manages donor profiles, blood requests, verification, matching and donor communication.
+
+### Event Manager
+Manages humanitarian events, donation camps, registrations and attendance.
+
+### Verification Officer
+Reviews and verifies assigned volunteer and blood-related records.
+
+### Report Analyst
+Views authorized analytics and generates reports without changing operational records.
+
+### Content Manager
+Manages public-facing content and announcements.
+
+## Permission requirements
+
+Implement permissions at the backend API level.
+
+Do not rely on hiding buttons in the frontend.
+
+Use least-privilege access.
+
+Administrators must not be able to approve their own sensitive submissions.
+
+Sensitive role changes, verification actions and manual corrections must be logged.
+
+Support account deactivation and permission revocation.
+
+Protect super-administrator accounts with stronger authentication.
+
+---
+
+# 24. ADMIN ACTIONS AND OPERATIONAL CONTROLS
+
+Administrators must be able to perform actual operations.
+
+Volunteer operations:
+
+- Approve or reject registrations.
+- Review volunteer profiles.
+- Assign volunteers.
+- Create teams.
+- Assign team leaders.
+- Publish opportunities.
+- Close applications.
+- Record attendance corrections.
+- Approve service hours.
+- Generate certificates.
+- Suspend or deactivate accounts.
+
+Blood operations:
+
+- Review donor profiles.
+- Verify contact information.
+- Manage donor availability records.
+- Review blood requests.
+- Approve or reject requests.
+- Match potential donors.
+- Initiate donor contact workflows.
+- Monitor donor responses.
+- Close fulfilled requests.
+- Manage hospitals.
+- Manage donation camps.
+
+For important actions, require:
+
+- Confirmation.
+- Appropriate authorization.
+- Reason where applicable.
+- Audit history.
+
+Never permanently delete critical operational records without an approved retention and deletion policy.
+
+---
+
+# 25. ADMIN NOTIFICATION CENTRE
+
+Create a centralized notification centre.
+
+Notify authorized staff about:
+
+Volunteer:
+- New volunteer registration.
+- New application.
+- Application deadline.
+- Upcoming event.
+- Attendance discrepancy.
+- Certificate approval.
+
+Blood network:
+- New emergency request.
+- Pending verification.
+- New donor response.
+- Request approaching required time.
+- Request fulfilment.
+- Request cancellation.
+
+Operations:
+- New campaign.
+- Upcoming activity.
+- Failed notification delivery.
+- Integration errors.
+- Unusual account activity.
+
+Allow authorized administrators to:
+
+- View notifications.
+- Mark as read.
+- Filter by module.
+- Assign follow-up tasks.
+- Review history.
+
+Do not generate unnecessary duplicate notifications.
+
+---
+
+# 26. ADMIN REPORTS AND EXPORTS
+
+Create a professional reporting system.
+
+Volunteer reports:
+
+- Volunteer registrations.
+- Active volunteers.
+- Applications by status.
+- Participation by event.
+- Verified service hours.
+- Volunteer distribution by district.
+- Volunteer category analysis.
+- Certificate issuance.
+
+Blood reports:
+
+- Donor registrations.
+- Blood group distribution.
+- Donor availability.
+- Blood requests by status.
+- Requests by district.
+- Donor response rate.
+- Request fulfilment rate.
+- Donation camp participation.
+
+Operations reports:
+
+- Total activities.
+- Volunteer participation.
+- Blood requests handled.
+- Emergency coordination performance.
+- Community impact.
+
+Allow authorized exports in:
+
+- PDF.
+- CSV.
+- Excel where supported.
+
+Reports must use real database data.
+
+Respect permissions when exporting private information.
+
+---
+
+# PART 4 — CONNECT BOTH SYSTEMS
+
+# 27. MANOBSHETU HUMANITARIAN HUB
+
+Connect the Volunteer Network and Blood Network.
+
+A single registered user may be both a volunteer and a blood donor.
+
+Do not require duplicate accounts.
+
+Use a shared identity system with separate module profiles and permissions.
+
+## Shared functionality
+
+- Shared notifications.
+- Shared location data.
+- Shared user identity.
+- Volunteer coordination.
+- Event management.
+- Campaign management.
+- Humanitarian activities.
+- Central audit logging.
+- Shared analytics.
+
+## Example integrated workflow
+
+A hospital submits an emergency blood request.
+
+1. Request is submitted.
+2. Blood coordinator verifies the request.
+3. Platform identifies potential available donors.
+4. Donors receive consent-based notifications.
+5. Interested donors respond.
+6. Coordinator tracks the responses.
+7. Nearby volunteer coordinators may assist with logistics.
+8. Hospital or requester confirms the outcome.
+9. Request is marked fulfilled or closed.
+10. The activity is reflected in verified humanitarian reports.
+
+The platform must not claim a request is fulfilled merely because a donor responded.
+
+---
+
+# PART 5 — DATABASE AND BACKEND
+
+# 28. DATABASE ARCHITECTURE
+
+Inspect the existing database before adding tables.
+
+Reuse existing entities wherever appropriate.
+
+The system must support logical entities for:
+
+### Volunteer
+- volunteer_profiles.
+- volunteer_categories.
+- volunteer_opportunities.
+- volunteer_applications.
+- volunteer_assignments.
+- volunteer_teams.
+- volunteer_team_members.
+- volunteer_tasks.
+- volunteer_attendance.
+- volunteer_hour_reviews.
+- volunteer_certificates.
+- volunteer_achievements.
+- volunteer_feedback.
+
+### Blood network
+- donor_profiles.
+- donor_consents.
+- blood_requests.
+- blood_request_documents.
+- donor_matches.
+- donor_contact_requests.
+- donor_responses.
+- donation_records.
+- hospitals.
+- blood_banks.
+- donation_camps.
+- camp_registrations.
+
+### Shared operations
+- users.
+- user_roles.
+- role_permissions.
+- notifications.
+- notification_preferences.
+- audit_logs.
+- announcements.
+- humanitarian_events.
+
+Requirements:
+
+- Primary keys.
+- Foreign keys.
+- Unique constraints.
+- Indexes.
+- Data validation.
+- Proper relationships.
+- Consistent timestamps.
+- Safe migrations.
+- Backup and restoration.
+
+Do not create unnecessary duplicate tables.
+
+Do not destroy existing records.
+
+Use transactions for important multi-step operations.
+
+Evaluate PostgreSQL for future scale, but preserve the current database until a migration is approved.
+
+---
+
+# 29. BACKEND API IMPLEMENTATION
+
+Maintain the existing Express REST API architecture.
+
+Create or improve organized API groups for:
+
+- Volunteer profiles.
+- Opportunities.
+- Applications.
+- Teams.
+- Assignments.
+- Attendance.
+- Certificates.
+- Donor profiles.
+- Donor search.
+- Blood requests.
+- Donor matching.
+- Donor responses.
+- Hospitals.
+- Donation camps.
+- Notifications.
+- Reports.
+- Admin operations.
+
+Every endpoint must include:
+
+- Input validation.
+- Authentication where required.
+- Authorization.
+- Ownership checks.
+- Appropriate response codes.
+- Centralized error handling.
+- Audit logging where necessary.
+
+Do not expose private database records through public endpoints.
+
+---
+
+# PART 6 — SECURITY AND PRIVACY
+
+# 30. CRITICAL SECURITY REQUIREMENTS
+
+Protect:
+
+- Volunteer personal information.
+- Emergency contact information.
+- Donor phone numbers.
+- Donor location.
+- Patient details.
+- Hospital documents.
+- Admin credentials.
+- Internal verification notes.
+
+Implement:
+
+- Secure authentication.
+- Role-based authorization.
+- Rate limiting.
+- Secure cookies.
+- CSRF protection where applicable.
+- Input validation.
+- File upload validation.
+- Access control.
+- Audit logging.
+- Data retention rules.
+- Consent management.
+
+Do not expose donor contact details to anonymous visitors.
+
+Do not expose patient medical documents publicly.
+
+Do not use patient or donor private data in public reports.
+
+Use minimal data collection.
+
+Ensure donor communication is based on explicit consent.
+
+Provide a process for withdrawing consent and deactivating a profile.
+
+---
+
+# PART 7 — DESIGN AND USER EXPERIENCE
+
+# 31. HIGH-QUALITY INTERFACE REQUIREMENTS
+
+The Volunteer Network, Blood Network and Admin Dashboard must each have their own appropriate information architecture while sharing the same brand identity.
+
+Use:
+
+- Consistent navigation.
+- Professional dashboard sidebars.
+- Clean data tables.
+- Search and filter components.
+- Pagination.
+- Status badges.
+- Professional forms.
+- Confirmation dialogs.
+- Notification toasts.
+- Loading skeletons.
+- Empty states.
+- Error states.
+- Success messages.
+- Responsive charts.
+
+For the blood module, use restrained red emergency indicators without abandoning the overall green and ivory brand identity.
+
+Avoid overcrowding.
+
+Prioritize usability over decorative effects.
+
+---
+
+# PART 8 — TESTING AND QUALITY ASSURANCE
+
+# 32. REQUIRED WORKFLOW TESTS
+
+Test these complete scenarios.
+
+### Volunteer workflows
+
+1. Register a volunteer.
+2. Verify account/contact information.
+3. Complete volunteer profile.
+4. Browse opportunities.
+5. Apply for an opportunity.
+6. Review application as administrator.
+7. Approve the application.
+8. Assign the volunteer.
+9. Add the volunteer to a team.
+10. Generate event QR.
+11. Record check-in.
+12. Record check-out.
+13. Review service hours.
+14. Approve hours.
+15. Generate certificate.
+16. Verify certificate.
+
+### Blood workflows
+
+1. Register a donor.
+2. Verify contact information.
+3. Complete donor profile.
+4. Set availability.
+5. Search donors.
+6. Submit a blood request.
+7. Verify the request as administrator.
+8. Publish the request.
+9. Match potential donors.
+10. Send notifications.
+11. Receive donor responses.
+12. Coordinate donation.
+13. Confirm fulfilment.
+14. Close request.
+15. Stop unnecessary notifications.
+
+### Admin workflows
+
+1. Log in as super administrator.
+2. Create an administrator.
+3. Assign permissions.
+4. Log in as volunteer coordinator.
+5. Verify that unauthorized blood operations are inaccessible.
+6. Log in as blood coordinator.
+7. Verify that volunteer administrative actions are restricted.
+8. Review audit history.
+9. Generate operational reports.
+10. Export authorized data.
+
+Test failures, duplicate submissions, expired sessions, unauthorized access and unavailable services.
+
+Do not declare functionality complete unless the actual workflow has been tested.
+
+---
+
+# PART 9 — IMPLEMENTATION AND DEPLOYMENT SAFETY
+
+# 33. PROTECT THE EXISTING WEBSITE
+
+My existing website is published through Google AI Studio and connected to GitHub.
+
+Follow these rules:
+
+1. Inspect the existing GitHub repository.
+2. Identify the production branch.
+3. Create a separate development branch.
+4. Preserve existing production code.
+5. Back up the database.
+6. Reuse working components.
+7. Implement features incrementally.
+8. Run tests after each phase.
+9. Do not delete existing user data.
+10. Do not overwrite the production branch.
+11. Do not deploy automatically.
+12. Wait for explicit approval before production deployment.
+
+If a feature requires external SMS, email, WhatsApp or other credentials, clearly identify the missing dependency.
+
+Implement a proper integration-ready architecture without pretending the service is already live.
+
+---
+
+# PART 10 — IMPLEMENTATION PRIORITIES
+
+Implement in this order:
+
+### Phase 1 — Audit and foundation
+- Inspect existing volunteer and blood modules.
+- Inspect database.
+- Inspect API routes.
+- Identify existing functionality.
+- Fix broken components.
+- Establish role and permission architecture.
+
+### Phase 2 — Volunteer Management
+- Registration.
+- Profiles.
+- Opportunities.
+- Applications.
+- Volunteer dashboard.
+- Team management.
+- Assignments.
+
+### Phase 3 — Blood Donation Network
+- Donor registration.
+- Donor dashboard.
+- Donor finder.
+- Emergency requests.
+- Verification.
+- Matching.
+- Notifications.
+- Fulfilment tracking.
+
+### Phase 4 — Admin and Operations
+- Central admin dashboard.
+- Volunteer administration.
+- Blood administration.
+- Role management.
+- Audit logs.
+- Notifications.
+- Reports.
+
+### Phase 5 — Advanced features
+- QR attendance.
+- Certificates.
+- Donor response tracking.
+- Hospital directory.
+- Blood camps.
+- Analytics.
+- Integrated humanitarian activities.
+
+### Phase 6 — Testing and release preparation
+- Security testing.
+- Functional testing.
+- Responsive testing.
+- API testing.
+- Database testing.
+- Accessibility.
+- Performance.
+- Deployment preparation.
+
+---
+
+# FINAL INSTRUCTIONS
+
+I want two complete operational platforms and one centralized management system.
+
+The Volunteer Management System must allow volunteers to register, apply, participate, track service hours and receive verified certificates.
+
+The Blood Donation Network must allow donors to register, requesters to submit emergency requests, coordinators to verify requests, potential donors to respond and administrators to track outcomes.
+
+The Admin Dashboard must provide actual control over the entire operation.
+
+Do not create decorative dashboards with fake data.
+
+Do not create buttons that do nothing.
+
+Do not create forms that only display success messages without saving records.
+
+Do not implement frontend-only permissions.
+
+Do not expose personal or medical information.
+
+Do not treat potential donor matches as confirmed medical eligibility.
+
+Do not issue certificates without verified participation.
+
+Do not mark blood requests fulfilled without outcome confirmation.
+
+Do not remove existing Smart Zakat functionality.
+
+**START BY AUDITING THE EXISTING VOLUNTEER, BLOOD DONATION AND ADMIN MODULES.**
+
+Then implement the complete system in manageable phases.
+
+After each phase, run tests, report the results and identify remaining issues.
+
+Preserve the live website and wait for explicit approval before deployment.
+
+FINAL GOAL:
+
+A professional, interconnected Manobshetu Humanitarian Operations Platform with a complete Volunteer Management System, Blood Donation Network and powerful Central Admin Dashboard.

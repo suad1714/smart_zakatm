@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import PDFDocument from 'pdfkit';
 import { Donation } from '../../src/domain/types';
+import type { ZakatHistorySummary } from '../../src/domain/zakatSummary';
 
 export interface DonorContactInfo {
   phone?: string | null;
@@ -695,6 +696,419 @@ export async function generateYearlyZakatStatementPdf(
         .fillColor(BRAND.forest)
         .text(`BDT ${total.toLocaleString('en-US')}`, MARGIN + 418, cursorY + 8, {
           width: 88,
+          align: 'right',
+        });
+    }
+
+    drawFooter(doc, fonts);
+  });
+}
+
+function formatMethodLabel(method: string): string {
+  if (method === 'bkash') return 'bKash';
+  if (method === 'nagad') return 'Nagad';
+  if (method === 'card') return 'Card';
+  if (method === 'bank_transfer') return 'Bank Transfer';
+  return method.replace(/_/g, ' ').toUpperCase();
+}
+
+function formatBdtAmount(amount: number): string {
+  return `BDT ${Math.round(amount).toLocaleString('en-IN')}`;
+}
+
+export async function generateZakatHistorySummaryPdf(
+  summary: ZakatHistorySummary,
+  donorName: string,
+  donorContact?: DonorContactInfo,
+): Promise<Buffer> {
+  return renderPdfBuffer((doc, fonts) => {
+    const ensurePageSpace = (requiredHeight: number, currentY: number): number => {
+      if (currentY + requiredHeight > PAGE_H - 86) {
+        drawFooter(doc, fonts);
+        doc.addPage();
+        return MARGIN + 12;
+      }
+      return currentY;
+    };
+
+    drawHeaderBand(
+      doc,
+      fonts,
+      'ZAKAT PAYMENT HISTORY',
+      summary.periodCode,
+      'PERSONAL FINANCIAL TRACKING  ·  VERIFIED ZAKAT ONLY',
+    );
+
+    // 1. Account & Financial Summary Card
+    const cardY = 104;
+    const cardH = 160;
+    doc.roundedRect(MARGIN, cardY, CONTENT_W, cardH, 10).fillAndStroke(BRAND.paper, BRAND.border);
+
+    const leftX = MARGIN + 18;
+    const rightX = MARGIN + 272;
+    const colWLeft = 240;
+    const colWRight = 225;
+    const cleanName = donorName.trim() || 'Registered Donor';
+    const contactValue =
+      donorContact?.phone?.trim() || donorContact?.email?.trim() || 'Verified Account';
+
+    drawReceiptField(doc, fonts, leftX, cardY + 16, colWLeft, 'Prepared For:', cleanName, BRAND.forestDark, true);
+    drawReceiptField(doc, fonts, rightX, cardY + 16, colWRight, 'Phone / Contact:', contactValue);
+
+    drawReceiptField(doc, fonts, leftX, cardY + 48, colWLeft, 'Reporting Period:', summary.periodLabel, BRAND.forestDark, true);
+    drawReceiptField(doc, fonts, rightX, cardY + 48, colWRight, 'Generated On:', formatReceiptDate(summary.generatedAt));
+
+    drawReceiptField(
+      doc,
+      fonts,
+      leftX,
+      cardY + 80,
+      colWLeft,
+      'Total Zakat Paid:',
+      formatBdtAmount(summary.totalZakatPaidBdt),
+      BRAND.forest,
+      true,
+    );
+    drawReceiptField(
+      doc,
+      fonts,
+      rightX,
+      cardY + 80,
+      colWRight,
+      'Verified Payments:',
+      `${summary.transactionCount} (Avg ${formatBdtAmount(summary.averagePaymentBdt)})`,
+      BRAND.forestDark,
+      true,
+    );
+
+    // Obligation tracking banner inside card
+    const obText =
+      summary.latestZakatDueBdt > 0
+        ? `${summary.currentYear} Obligation Tracking (${(summary.latestNisabBasis || 'silver').toUpperCase()} Nisab): Calculated Due ${formatBdtAmount(summary.latestZakatDueBdt)}  ·  Paid ${formatBdtAmount(summary.currentYearZakatPaidBdt)} (${summary.obligationFulfillmentPercent}%)  ·  Remaining ${formatBdtAmount(summary.remainingObligationBdt)}`
+        : `${summary.currentYear} Obligation Tracking: Paid ${formatBdtAmount(summary.currentYearZakatPaidBdt)} this year  ·  Save a Zakat calculation in Manobshetu to track remaining annual balance.`;
+
+    doc.roundedRect(leftX, cardY + 114, CONTENT_W - 36, 32, 6).fill(BRAND.sage);
+    doc
+      .font(fonts.bold)
+      .fontSize(7.8)
+      .fillColor(BRAND.forest)
+      .text(obText, leftX + 10, cardY + 122, {
+        width: CONTENT_W - 56,
+        lineGap: 2,
+      });
+
+    let cursorY = cardY + cardH + 20;
+
+    // 2. Side-by-side Annual Breakdown & Payment Method Breakdown
+    if (summary.payments.length > 0) {
+      const halfGap = 14;
+      const halfW = (CONTENT_W - halfGap) / 2;
+      const leftBoxX = MARGIN;
+      const rightBoxX = MARGIN + halfW + halfGap;
+
+      const annualRows = summary.yearlyBreakdown.slice(0, 6);
+      const methodRows = summary.paymentMethodBreakdown.slice(0, 6);
+      const maxRows = Math.max(annualRows.length, methodRows.length, 1);
+      const blockH = 44 + maxRows * 22 + 12;
+
+      cursorY = ensurePageSpace(blockH, cursorY);
+
+      // Left box: Annual Breakdown
+      doc.roundedRect(leftBoxX, cursorY, halfW, blockH, 8).fillAndStroke(BRAND.white, BRAND.border);
+      doc
+        .font(fonts.bold)
+        .fontSize(9.5)
+        .fillColor(BRAND.forestDark)
+        .text('Annual Zakat Breakdown', leftBoxX + 12, cursorY + 11);
+      doc
+        .font(fonts.bold)
+        .fontSize(7.5)
+        .fillColor(BRAND.muted)
+        .text('Year', leftBoxX + 12, cursorY + 29, { width: 42 })
+        .text('Gifts', leftBoxX + 56, cursorY + 29, { width: 32, align: 'right' })
+        .text('Amount', leftBoxX + 94, cursorY + 29, { width: 96, align: 'right' })
+        .text('Share', leftBoxX + 194, cursorY + 29, { width: 44, align: 'right' });
+
+      doc
+        .strokeColor(BRAND.border)
+        .lineWidth(0.75)
+        .moveTo(leftBoxX + 10, cursorY + 41)
+        .lineTo(leftBoxX + halfW - 10, cursorY + 41)
+        .stroke();
+
+      annualRows.forEach((row, idx) => {
+        const ry = cursorY + 47 + idx * 22;
+        doc
+          .font(fonts.bold)
+          .fontSize(8.4)
+          .fillColor(BRAND.forestDark)
+          .text(String(row.year), leftBoxX + 12, ry, { width: 42 });
+        doc
+          .font(fonts.regular)
+          .fontSize(8.4)
+          .fillColor(BRAND.muted)
+          .text(String(row.paymentCount), leftBoxX + 56, ry, { width: 32, align: 'right' });
+        doc
+          .font(fonts.bold)
+          .fontSize(8.4)
+          .fillColor(BRAND.forest)
+          .text(formatBdtAmount(row.totalBdt), leftBoxX + 94, ry, { width: 96, align: 'right' });
+        doc
+          .font(fonts.regular)
+          .fontSize(8.2)
+          .fillColor(BRAND.muted)
+          .text(`${row.sharePercent}%`, leftBoxX + 194, ry, { width: 44, align: 'right' });
+      });
+
+      // Right box: Payment Method Breakdown
+      doc.roundedRect(rightBoxX, cursorY, halfW, blockH, 8).fillAndStroke(BRAND.white, BRAND.border);
+      doc
+        .font(fonts.bold)
+        .fontSize(9.5)
+        .fillColor(BRAND.forestDark)
+        .text('Payment Method Summary', rightBoxX + 12, cursorY + 11);
+      doc
+        .font(fonts.bold)
+        .fontSize(7.5)
+        .fillColor(BRAND.muted)
+        .text('Method', rightBoxX + 12, cursorY + 29, { width: 72 })
+        .text('Gifts', rightBoxX + 84, cursorY + 29, { width: 28, align: 'right' })
+        .text('Amount', rightBoxX + 114, cursorY + 29, { width: 80, align: 'right' })
+        .text('Share', rightBoxX + 196, cursorY + 29, { width: 42, align: 'right' });
+
+      doc
+        .strokeColor(BRAND.border)
+        .lineWidth(0.75)
+        .moveTo(rightBoxX + 10, cursorY + 41)
+        .lineTo(rightBoxX + halfW - 10, cursorY + 41)
+        .stroke();
+
+      methodRows.forEach((row, idx) => {
+        const ry = cursorY + 47 + idx * 22;
+        doc
+          .font(fonts.bold)
+          .fontSize(8.4)
+          .fillColor(BRAND.forestDark)
+          .text(formatMethodLabel(row.method), rightBoxX + 12, ry, {
+            width: 72,
+            height: 12,
+            ellipsis: true,
+          });
+        doc
+          .font(fonts.regular)
+          .fontSize(8.4)
+          .fillColor(BRAND.muted)
+          .text(String(row.paymentCount), rightBoxX + 84, ry, { width: 28, align: 'right' });
+        doc
+          .font(fonts.bold)
+          .fontSize(8.4)
+          .fillColor(BRAND.forest)
+          .text(formatBdtAmount(row.totalBdt), rightBoxX + 114, ry, { width: 80, align: 'right' });
+        doc
+          .font(fonts.regular)
+          .fontSize(8.2)
+          .fillColor(BRAND.muted)
+          .text(`${row.sharePercent}%`, rightBoxX + 196, ry, { width: 42, align: 'right' });
+      });
+
+      cursorY += blockH + 18;
+
+      // 3. Recipient & Hospital Allocation Summary
+      if (summary.recipientBreakdown.length > 0) {
+        const recipientsToShow = summary.recipientBreakdown.slice(0, 6);
+        const recBoxH = 42 + recipientsToShow.length * 22 + 10;
+        cursorY = ensurePageSpace(recBoxH, cursorY);
+
+        doc.roundedRect(MARGIN, cursorY, CONTENT_W, recBoxH, 8).fillAndStroke(BRAND.white, BRAND.border);
+        doc
+          .font(fonts.bold)
+          .fontSize(9.5)
+          .fillColor(BRAND.forestDark)
+          .text('Zakat-Eligible Recipient Allocation Summary', MARGIN + 12, cursorY + 11);
+        doc
+          .font(fonts.regular)
+          .fontSize(7.8)
+          .fillColor(BRAND.muted)
+          .text(
+            `Estimated lives supported: ${summary.totalLivesAffected.toLocaleString('en-IN')}`,
+            MARGIN + 250,
+            cursorY + 12,
+            { width: CONTENT_W - 262, align: 'right' },
+          );
+
+        doc
+          .strokeColor(BRAND.border)
+          .lineWidth(0.75)
+          .moveTo(MARGIN + 10, cursorY + 34)
+          .lineTo(PAGE_W - MARGIN - 10, cursorY + 34)
+          .stroke();
+
+        recipientsToShow.forEach((rec, idx) => {
+          const ry = cursorY + 41 + idx * 22;
+          doc
+            .font(fonts.bold)
+            .fontSize(8.5)
+            .fillColor(BRAND.forestDark)
+            .text(rec.recipientLabel, MARGIN + 12, ry, {
+              width: 265,
+              height: 12,
+              ellipsis: true,
+            });
+          doc
+            .font(fonts.regular)
+            .fontSize(8.2)
+            .fillColor(BRAND.muted)
+            .text(`${rec.allocationCount} allocation(s)`, MARGIN + 282, ry, {
+              width: 80,
+              align: 'right',
+            });
+          doc
+            .font(fonts.bold)
+            .fontSize(8.5)
+            .fillColor(BRAND.forest)
+            .text(formatBdtAmount(rec.totalBdt), MARGIN + 368, ry, {
+              width: 88,
+              align: 'right',
+            });
+          doc
+            .font(fonts.regular)
+            .fontSize(8.2)
+            .fillColor(BRAND.muted)
+            .text(`${rec.sharePercent}%`, MARGIN + 460, ry, {
+              width: 42,
+              align: 'right',
+            });
+        });
+
+        cursorY += recBoxH + 18;
+      }
+    }
+
+    // 4. Complete Zakat Payment Ledger
+    cursorY = ensurePageSpace(78, cursorY);
+    doc
+      .font(fonts.bold)
+      .fontSize(12)
+      .fillColor(BRAND.forestDark)
+      .text('Complete Verified Zakat Payment Ledger', MARGIN, cursorY);
+    doc
+      .font(fonts.regular)
+      .fontSize(8.2)
+      .fillColor(BRAND.muted)
+      .text(
+        summary.excludedSadaqahCount > 0
+          ? `Includes only succeeded Zakat transactions (${summary.excludedSadaqahCount} separate Sadaqah gift(s) excluded).`
+          : 'Includes only succeeded, verified Zakat transactions for personal financial & religious record-keeping.',
+        MARGIN,
+        cursorY + 16,
+      );
+    cursorY += 34;
+
+    const drawLedgerHeader = (y: number) => {
+      doc.roundedRect(MARGIN, y, CONTENT_W, 25, 5).fill(BRAND.forest);
+      doc.font(fonts.bold).fontSize(8).fillColor(BRAND.white);
+      doc.text('Date', MARGIN + 10, y + 7.5, { width: 68 });
+      doc.text('Receipt Ref', MARGIN + 82, y + 7.5, { width: 76 });
+      doc.text('Allocation Summary', MARGIN + 162, y + 7.5, { width: 162 });
+      doc.text('Method', MARGIN + 328, y + 7.5, { width: 84 });
+      doc.text('Amount (BDT)', MARGIN + 416, y + 7.5, { width: 90, align: 'right' });
+    };
+
+    if (summary.payments.length === 0) {
+      doc.roundedRect(MARGIN, cursorY, CONTENT_W, 52, 8).fillAndStroke(BRAND.white, BRAND.border);
+      doc
+        .font(fonts.regular)
+        .fontSize(9.2)
+        .fillColor(BRAND.muted)
+        .text(
+          `No verified Zakat payments were recorded during ${summary.periodLabel}.`,
+          MARGIN + 16,
+          cursorY + 19,
+          { width: CONTENT_W - 32 },
+        );
+    } else {
+      drawLedgerHeader(cursorY);
+      cursorY += 25;
+
+      summary.payments.forEach((payment, idx) => {
+        if (cursorY + 30 > PAGE_H - 90) {
+          drawFooter(doc, fonts);
+          doc.addPage();
+          cursorY = MARGIN + 12;
+          drawLedgerHeader(cursorY);
+          cursorY += 25;
+        }
+
+        const ref = payment.receipt?.receiptRef ?? `TX-${payment.id}`;
+        const dateStr = formatReceiptDate(payment.date);
+        const bg = idx % 2 === 0 ? BRAND.white : BRAND.paper;
+        doc.rect(MARGIN, cursorY, CONTENT_W, 28).fill(bg);
+        doc
+          .strokeColor(BRAND.border)
+          .lineWidth(0.75)
+          .moveTo(MARGIN, cursorY + 28)
+          .lineTo(PAGE_W - MARGIN, cursorY + 28)
+          .stroke();
+
+        doc
+          .font(fonts.regular)
+          .fontSize(8.4)
+          .fillColor(BRAND.muted)
+          .text(dateStr, MARGIN + 10, cursorY + 8.5, { width: 68 });
+        doc
+          .font(fonts.bold)
+          .fontSize(8.4)
+          .fillColor(BRAND.forestDark)
+          .text(ref, MARGIN + 82, cursorY + 8.5, { width: 76 });
+        doc
+          .font(fonts.regular)
+          .fontSize(8.4)
+          .fillColor(BRAND.forestDark)
+          .text(payment.summaryLabel || 'Verified Zakat Allocation', MARGIN + 162, cursorY + 8.5, {
+            width: 162,
+            height: 13,
+            ellipsis: true,
+          });
+        doc
+          .font(fonts.regular)
+          .fontSize(8)
+          .fillColor(BRAND.muted)
+          .text(
+            `${formatMethodLabel(payment.paymentMethod)}${payment.isSandbox ? ' · Test' : ''}`,
+            MARGIN + 328,
+            cursorY + 9,
+            { width: 84, height: 12, ellipsis: true },
+          );
+        doc
+          .font(fonts.bold)
+          .fontSize(8.8)
+          .fillColor(BRAND.forest)
+          .text(formatBdtAmount(payment.amountBdt), MARGIN + 416, cursorY + 8.5, {
+            width: 90,
+            align: 'right',
+          });
+
+        cursorY += 28;
+      });
+
+      cursorY = ensurePageSpace(36, cursorY);
+      doc.roundedRect(MARGIN, cursorY, CONTENT_W, 30, 4).fill(BRAND.sage);
+      doc
+        .font(fonts.bold)
+        .fontSize(9)
+        .fillColor(BRAND.forestDark)
+        .text(
+          `Total Verified Zakat (${summary.transactionCount} payment${summary.transactionCount === 1 ? '' : 's'})`,
+          MARGIN + 10,
+          cursorY + 9,
+          { width: 290 },
+        );
+      doc
+        .font(fonts.bold)
+        .fontSize(9.5)
+        .fillColor(BRAND.forest)
+        .text(formatBdtAmount(summary.totalZakatPaidBdt), MARGIN + 416, cursorY + 8.5, {
+          width: 90,
           align: 'right',
         });
     }
