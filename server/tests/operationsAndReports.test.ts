@@ -2,9 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { serverConfig } from '../config';
-import { getDb, resetDbForTests } from '../db/database';
+import { getDb, resetDbForTests } from '../db/sqlite/client';
 import { createApiApp } from '../app';
-import { escapeCsvCell } from './reportService';
+import { escapeCsvCell } from '../services/operations/reportService';
 
 async function startTestServer() {
   serverConfig.sqliteDbPath = ':memory:';

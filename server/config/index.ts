@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import dotenv from 'dotenv';
-import { DEFAULT_ZAKAT_CONFIG } from '../src/domain/zakat';
+import { DEFAULT_ZAKAT_CONFIG } from '../../src/domain/zakat';
 
 dotenv.config();
 
@@ -78,8 +78,8 @@ export function getSystemReadinessSummary() {
       nagadConfigured: Boolean(process.env.NAGAD_MERCHANT_ID && process.env.NAGAD_PRIVATE_KEY),
       sslcommerzConfigured: Boolean(process.env.SSLCOMMERZ_STORE_ID && process.env.SSLCOMMERZ_STORE_PASSWORD),
     },
-    rateLimitStore: 'sqlite_persistent',
-    databaseEngine: 'sqlite_wal',
+    rateLimitStore: 'Persistent quota protection',
+    databaseEngine: 'Verified ledger storage',
   };
 }
 

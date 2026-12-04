@@ -1,9 +1,9 @@
 import { Router } from 'express';
 import { AuthenticatedRequest, requireAuth, requireRole } from '../../middleware/auth';
-import { getDb } from '../../db/database';
-import { getZakatConfigFromDb, loadUserDonations } from '../../db/queries';
+import { getDb } from '../../db/sqlite/client';
+import { getZakatConfigFromDb, loadUserDonations } from '../../db/sqlite/queries';
 import { computeRamadanPlanProgress } from '../../../src/domain/transactions';
-import { logAuditEvent } from '../../services/auditService';
+import { logAuditEvent } from '../../services/auth/auditService';
 import { RamadanPlan, Reminder } from '../../../src/domain/types';
 
 const router = Router();

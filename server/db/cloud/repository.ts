@@ -1,12 +1,12 @@
 import { desc, eq } from 'drizzle-orm';
-import { db } from './index.ts';
+import { db } from './client.ts';
 import {
   bloodDonorProfiles,
   donations,
   users,
   volunteerProfiles,
   zakatCalculations,
-} from './schema.ts';
+} from '../../../src/db/schema.ts';
 import { getOrCreateUser, resolveCloudSqlUserByEmail } from './users.ts';
 
 export interface SaveZakatCalcInput {

@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import bcrypt from 'bcryptjs';
-import { serverConfig } from '../config';
+import { serverConfig } from '../../config';
 
 let dbInstance: DatabaseSync | null = null;
 

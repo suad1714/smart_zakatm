@@ -1,4 +1,4 @@
-import { getDb } from '../db/database';
+import { getDb } from '../../db/sqlite/client';
 
 export function logAuditEvent(params: {
   actorUserId: number | null;

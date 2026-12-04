@@ -1,5 +1,5 @@
-import { getDb } from '../db/database';
-import { AppNotification } from '../../src/domain/types';
+import { getDb } from '../../db/sqlite/client';
+import { AppNotification } from '../../../src/domain/types';
 
 export interface NotificationCreateInput {
   userId: number;

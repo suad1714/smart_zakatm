@@ -2,18 +2,18 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { serverConfig } from '../config';
-import { resetDbForTests, getDb } from '../db/database';
-import { authenticateWithPassword, registerDonorAccount, AuthError } from './authService';
+import { resetDbForTests, getDb } from '../db/sqlite/client';
+import { authenticateWithPassword, registerDonorAccount, AuthError } from '../services/auth/authService';
 import {
   initiateDonationCheckout,
   PaymentError,
   processVerifiedPaymentCallback,
   signWebhookPayload,
   verifyWebhookSignature,
-} from './paymentAdapters';
-import { loadDonationById } from '../db/queries';
-import { askZakatAssistant, retrieveApprovedKnowledge } from './aiService';
-import { generateReceiptPdf, generateYearlyZakatStatementPdf } from './pdfService';
+} from '../services/zakat/paymentAdapters';
+import { loadDonationById } from '../db/sqlite/queries';
+import { askZakatAssistant, retrieveApprovedKnowledge } from '../services/zakat/aiService';
+import { generateReceiptPdf, generateYearlyZakatStatementPdf } from '../services/zakat/pdfService';
 
 // Use isolated in-memory SQLite DB for tests
 serverConfig.sqliteDbPath = ':memory:';

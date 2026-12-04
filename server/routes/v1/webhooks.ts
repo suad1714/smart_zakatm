@@ -3,7 +3,7 @@ import {
   PaymentError,
   processVerifiedPaymentCallback,
   verifyWebhookSignature,
-} from '../../services/paymentAdapters';
+} from '../../services/zakat/paymentAdapters';
 
 const router = Router();
 

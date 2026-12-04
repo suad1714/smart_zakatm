@@ -2,7 +2,7 @@ import express from 'express';
 import path from 'node:path';
 import { createServer as createViteServer } from 'vite';
 import { serverConfig } from './server/config';
-import { getDb } from './server/db/database';
+import { getDb } from './server/db/sqlite/client';
 import { createApiApp } from './server/app';
 
 async function startServer() {

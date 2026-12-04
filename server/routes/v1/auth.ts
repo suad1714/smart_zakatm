@@ -22,11 +22,11 @@ import {
   resetPasswordWithOtp,
   updateUserProfile,
   verifyOtpLogin,
-} from '../../services/authService';
-import { getDb } from '../../db/database';
-import { adminAuth } from '../../../src/lib/firebase-admin.ts';
-import { isCloudSqlConfigured } from '../../../src/db/index.ts';
-import { getOrCreateUser } from '../../../src/db/users.ts';
+} from '../../services/auth/authService';
+import { getDb } from '../../db/sqlite/client';
+import { adminAuth } from '../../lib/firebaseAdmin.ts';
+import { isCloudSqlConfigured } from '../../db/cloud/client.ts';
+import { getOrCreateUser } from '../../db/cloud/users.ts';
 
 const router = Router();
 

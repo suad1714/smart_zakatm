@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import PDFDocument from 'pdfkit';
-import { Donation } from '../../src/domain/types';
-import type { ZakatHistorySummary } from '../../src/domain/zakatSummary';
+import { Donation } from '../../../src/domain/types';
+import type { ZakatHistorySummary } from '../../../src/domain/zakatSummary';
 
 export interface DonorContactInfo {
   phone?: string | null;

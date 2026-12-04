@@ -98,9 +98,13 @@ export function AssistantPage() {
   };
 
   const handleClear = async () => {
-    await apiRequest('/api/v1/assistant/conversations/clear', { method: 'POST' });
-    setMessages([]);
-    setError(null);
+    try {
+      await apiRequest('/api/v1/assistant/conversations/clear', { method: 'POST' });
+      setMessages([]);
+      setError(null);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Unable to reset conversation right now.');
+    }
   };
 
   return (

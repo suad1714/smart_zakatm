@@ -1,7 +1,7 @@
 import { Router } from 'express';
-import { getDb } from '../../db/database';
-import { getZakatConfigFromDb } from '../../db/queries';
-import { verifyPublicCode } from '../../services/operationsService';
+import { getDb } from '../../db/sqlite/client';
+import { getZakatConfigFromDb } from '../../db/sqlite/queries';
+import { verifyPublicCode } from '../../services/operations/operationsService';
 
 const router = Router();
 

@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import PDFDocument from 'pdfkit';
-import { getDb } from '../db/database';
+import { getDb } from '../../db/sqlite/client';
 
 const BRAND = {
   forest: '#2F5241',

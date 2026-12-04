@@ -1,17 +1,6 @@
 import express, { NextFunction, Request, Response } from 'express';
-import { attachSessionUser, verifyCsrfOrigin } from './middleware/auth';
-import authRoutes from './routes/v1/auth';
-import publicRoutes from './routes/v1/public';
-import donorRoutes from './routes/v1/donor';
-import autopayRoutes from './routes/v1/autopay';
-import plannerRoutes from './routes/v1/planner';
-import assistantRoutes from './routes/v1/assistant';
-import adminRoutes from './routes/v1/admin';
-import webhookRoutes from './routes/v1/webhooks';
-import volunteerRoutes from './routes/v1/volunteers';
-import bloodRoutes from './routes/v1/blood';
-import notificationRoutes from './routes/v1/notifications';
-import cloudSqlRoutes from './routes/v1/cloudsql';
+import { attachSessionUser } from './middleware/auth';
+import v1Router from './routes/v1';
 import { serverConfig } from './config';
 
 export function createApiApp() {
@@ -44,19 +33,7 @@ export function createApiApp() {
     });
   });
 
-  app.use('/api/v1', verifyCsrfOrigin);
-  app.use('/api/v1/auth', authRoutes);
-  app.use('/api/v1/public', publicRoutes);
-  app.use('/api/v1/donor', donorRoutes);
-  app.use('/api/v1/autopay', autopayRoutes);
-  app.use('/api/v1/planner', plannerRoutes);
-  app.use('/api/v1/assistant', assistantRoutes);
-  app.use('/api/v1/admin', adminRoutes);
-  app.use('/api/v1/webhooks', webhookRoutes);
-  app.use('/api/v1/volunteers', volunteerRoutes);
-  app.use('/api/v1/blood', bloodRoutes);
-  app.use('/api/v1/notifications', notificationRoutes);
-  app.use('/api/v1/cloud', cloudSqlRoutes);
+  app.use('/api/v1', v1Router);
 
   // Centralized API error handler (prevents leaking stack traces to clients)
   app.use((err: unknown, req: Request, res: Response, next: NextFunction) => {

@@ -1,4 +1,4 @@
-import { getDb } from './database';
+import { getDb } from './client';
 import {
   AllocationRecord,
   Donation,
@@ -7,8 +7,8 @@ import {
   PaymentStatus,
   Receipt,
   ZakatConfig,
-} from '../../src/domain/types';
-import { serverConfig } from '../config';
+} from '../../../src/domain/types';
+import { serverConfig } from '../../config';
 
 export function getZakatConfigFromDb(): ZakatConfig {
   const db = getDb();

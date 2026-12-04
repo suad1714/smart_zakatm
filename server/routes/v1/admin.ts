@@ -1,25 +1,25 @@
 import { Router } from 'express';
 import { AuthenticatedRequest, requireRole } from '../../middleware/auth';
-import { createDatabaseBackup, getDb } from '../../db/database';
-import { getZakatConfigFromDb } from '../../db/queries';
+import { createDatabaseBackup, getDb } from '../../db/sqlite/client';
+import { getZakatConfigFromDb } from '../../db/sqlite/queries';
 import { getSystemReadinessSummary } from '../../config';
-import { logAuditEvent } from '../../services/auditService';
+import { logAuditEvent } from '../../services/auth/auditService';
 import {
   listAllDonationsForAdmin,
   PaymentError,
   reconcileOrRefundDonation,
-} from '../../services/paymentAdapters';
+} from '../../services/zakat/paymentAdapters';
 import {
   generateDisbursementsCsvReport,
   generateDisbursementsReportPdf,
   generateHumanitarianImpactReportPdf,
   getOperationsAnalytics,
-} from '../../services/reportService';
+} from '../../services/operations/reportService';
 import {
   listPlatformUsersWithRoles,
   OperationsServiceError,
   updateUserRoleAndCapabilities,
-} from '../../services/operationsService';
+} from '../../services/operations/operationsService';
 
 const router = Router();
 router.use(requireRole('admin', 'scholar'));

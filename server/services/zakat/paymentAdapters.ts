@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
-import { serverConfig } from '../config';
-import { getDb } from '../db/database';
+import { serverConfig } from '../../config';
+import { getDb } from '../../db/sqlite/client';
 import {
   AllocationInput,
   ComputedAllocation,
@@ -8,9 +8,9 @@ import {
   PaymentMethod,
   PaymentStatus,
   Recipient,
-} from '../../src/domain/types';
-import { computeAllocationAmounts, validateAllocations } from '../../src/domain/allocations';
-import { logAuditEvent } from './auditService';
+} from '../../../src/domain/types';
+import { computeAllocationAmounts, validateAllocations } from '../../../src/domain/allocations';
+import { logAuditEvent } from '../auth/auditService';
 
 export interface PaymentProviderAdapter {
   method: PaymentMethod;

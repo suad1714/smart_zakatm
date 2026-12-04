@@ -1,7 +1,7 @@
 import { GoogleGenAI } from '@google/genai';
-import { serverConfig } from '../config';
-import { getDb } from '../db/database';
-import { ApprovedKnowledgeItem, LanguageCode } from '../../src/domain/types';
+import { serverConfig } from '../../config';
+import { getDb } from '../../db/sqlite/client';
+import { ApprovedKnowledgeItem, LanguageCode } from '../../../src/domain/types';
 
 function redactSensitiveInput(text: string): string {
   // Data minimization guard (BR-25): redact email, phone, and long card/account numbers

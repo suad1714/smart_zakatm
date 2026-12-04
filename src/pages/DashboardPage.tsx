@@ -1913,8 +1913,19 @@ export function DashboardPage() {
                   </span>
                 </div>
 
-                <div>
-                  <p className="text-xs text-[#6B7971] mb-2">{t.dashboard.nextContribution}</p>
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="text-[#6B7971]">{t.dashboard.nextContribution}</span>
+                    <span className="font-semibold text-[#1D2B24] tabular-nums">
+                      {activeAutoPayPlan
+                        ? activeAutoPayPlan.status === 'paused'
+                          ? language === 'bn'
+                            ? 'বিরতি (Paused)'
+                            : 'Paused'
+                          : formatDate(activeAutoPayPlan.nextRunAt, language)
+                        : '—'}
+                    </span>
+                  </div>
                   <button
                     type="button"
                     onClick={() => selectTab('autopay')}

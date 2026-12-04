@@ -1,7 +1,7 @@
 import type { NextFunction, Request, Response } from 'express';
 import type { DecodedIdToken } from 'firebase-admin/auth';
-import { adminAuth } from '../lib/firebase-admin.ts';
-import { getOrCreateUser } from '../db/users.ts';
+import { adminAuth } from '../lib/firebaseAdmin.ts';
+import { getOrCreateUser } from '../db/cloud/users.ts';
 
 export interface AuthRequest extends Request {
   firebaseUser?: DecodedIdToken;

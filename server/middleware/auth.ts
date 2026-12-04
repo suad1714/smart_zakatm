@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { NextFunction, Request, Response } from 'express';
 import { serverConfig } from '../config';
-import { getDb } from '../db/database';
+import { getDb } from '../db/sqlite/client';
 import { CapabilityRole, User, UserRole } from '../../src/domain/types';
 
 export interface AuthenticatedRequest extends Request {

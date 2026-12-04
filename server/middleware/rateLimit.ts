@@ -1,5 +1,5 @@
 import { NextFunction, Request, Response } from 'express';
-import { getDb } from '../db/database';
+import { getDb } from '../db/sqlite/client';
 
 let cleanupCounter = 0;
 

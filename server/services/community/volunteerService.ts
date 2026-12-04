@@ -1,4 +1,4 @@
-import { getDb } from '../db/database';
+import { getDb } from '../../db/sqlite/client';
 import {
   ApplicationStatus,
   AttendanceStatus,
@@ -17,8 +17,8 @@ import {
   VolunteerOpportunity,
   VolunteerProfile,
   VolunteerStatus,
-} from '../../src/domain/volunteer';
-import { createNotification, recordAuditLog } from './notificationService';
+} from '../../../src/domain/volunteer';
+import { createNotification, recordAuditLog } from '../operations/notificationService';
 
 export class VolunteerServiceError extends Error {
   constructor(

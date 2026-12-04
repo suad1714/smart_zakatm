@@ -1,8 +1,8 @@
 import { Router } from 'express';
 import { AuthenticatedRequest } from '../../middleware/auth';
 import { createRateLimiter } from '../../middleware/rateLimit';
-import { getDb } from '../../db/database';
-import { askZakatAssistant } from '../../services/aiService';
+import { getDb } from '../../db/sqlite/client';
+import { askZakatAssistant } from '../../services/zakat/aiService';
 
 const router = Router();
 

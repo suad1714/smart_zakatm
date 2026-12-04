@@ -157,7 +157,7 @@ export function LandingPage() {
 
         <div className="lg:col-span-6">
           <div
-            className="relative rounded-2xl overflow-hidden border border-[#E6E2D8] bg-[#21352B] h-full min-h-[320px] lg:min-h-[390px] shadow-xs group"
+            className="relative rounded-2xl overflow-hidden border border-[#E6E2D8] bg-[#21352B] h-full min-h-[340px] sm:min-h-[360px] lg:min-h-[390px] shadow-xs group"
             onMouseEnter={() => setCarouselPaused(true)}
             onMouseLeave={() => setCarouselPaused(false)}
             onFocus={() => setCarouselPaused(true)}
@@ -188,11 +188,11 @@ export function LandingPage() {
             <div className="absolute inset-0 z-20 bg-gradient-to-t from-black/80 via-black/25 to-black/15 pointer-events-none" />
 
             {/* Top slide switcher tabs (Zakat · Volunteer · Blood) */}
-            <div className="absolute top-4 left-4 right-4 z-30 flex items-center justify-between gap-2">
+            <div className="absolute top-3 left-3 right-3 sm:top-4 sm:left-4 sm:right-4 z-30 flex flex-wrap items-center justify-between gap-1.5 sm:gap-2">
               <div
                 role="tablist"
                 aria-label="Hero feature slides"
-                className="inline-flex items-center gap-1 rounded-xl bg-black/45 backdrop-blur-md p-1 border border-white/15"
+                className="inline-flex max-w-full items-center gap-0.5 sm:gap-1 rounded-xl bg-black/45 backdrop-blur-md p-1 border border-white/15 overflow-x-auto"
               >
                 {heroSlides.map((slide, idx) => (
                   <button
@@ -201,7 +201,7 @@ export function LandingPage() {
                     role="tab"
                     aria-selected={idx === activeSlide}
                     onClick={() => setActiveSlide(idx)}
-                    className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                    className={`px-2 sm:px-2.5 py-1 rounded-lg text-[10.5px] sm:text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                       idx === activeSlide
                         ? 'bg-white text-[#1D2B24] shadow-xs'
                         : 'text-white/85 hover:text-white hover:bg-white/10'
@@ -212,12 +212,12 @@ export function LandingPage() {
                 ))}
               </div>
 
-              <div className="flex items-center gap-1.5">
+              <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
                 <button
                   type="button"
                   onClick={() => setActiveSlide((prev) => (prev + 2) % 3)}
                   aria-label="Previous slide"
-                  className="w-8 h-8 rounded-lg bg-black/45 hover:bg-black/65 backdrop-blur-md border border-white/15 text-white flex items-center justify-center transition-colors cursor-pointer"
+                  className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-black/45 hover:bg-black/65 backdrop-blur-md border border-white/15 text-white flex items-center justify-center transition-colors cursor-pointer"
                 >
                   <ChevronLeft className="w-4 h-4" />
                 </button>
@@ -225,7 +225,7 @@ export function LandingPage() {
                   type="button"
                   onClick={() => setActiveSlide((prev) => (prev + 1) % 3)}
                   aria-label="Next slide"
-                  className="w-8 h-8 rounded-lg bg-black/45 hover:bg-black/65 backdrop-blur-md border border-white/15 text-white flex items-center justify-center transition-colors cursor-pointer"
+                  className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-black/45 hover:bg-black/65 backdrop-blur-md border border-white/15 text-white flex items-center justify-center transition-colors cursor-pointer"
                 >
                   <ChevronRight className="w-4 h-4" />
                 </button>
@@ -233,7 +233,7 @@ export function LandingPage() {
             </div>
 
             {/* Bottom dynamic topic caption + action */}
-            <div className="absolute bottom-5 left-5 right-5 z-30 flex flex-col sm:flex-row sm:items-end justify-between gap-3 text-white">
+            <div className="absolute bottom-3.5 left-3.5 right-3.5 sm:bottom-5 sm:left-5 sm:right-5 z-30 flex flex-col sm:flex-row sm:items-end justify-between gap-2.5 sm:gap-3 text-white">
               <div>
                 <p className="text-xs font-semibold text-[#D8E8DC] tracking-wide">
                   {heroSlides[activeSlide].kicker}
@@ -516,11 +516,11 @@ export function LandingPage() {
           className="group text-left surface-card rounded-2xl p-6 hover:border-[#2F5241]/45 transition-colors flex flex-col justify-between gap-4 cursor-pointer"
         >
           <div className="flex items-start justify-between gap-3">
-            <span className="font-mono text-xs font-semibold text-[#9E2A2B] tabular-nums">
+            <span className="font-mono text-xs font-semibold text-[#2F5241] tabular-nums">
               {t.landing.feat3Num}
             </span>
             <ArrowRight
-              className="w-4 h-4 text-[#6B7A72] group-hover:text-[#9E2A2B] transition-colors"
+              className="w-4 h-4 text-[#6B7A72] group-hover:text-[#2F5241] transition-colors"
               aria-hidden="true"
             />
           </div>

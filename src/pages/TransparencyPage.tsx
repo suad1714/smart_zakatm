@@ -162,7 +162,7 @@ export function TransparencyPage() {
           <p className="text-sm text-[#5C6B62] max-w-2xl">
             {language === 'bn'
               ? 'প্রতিটি পরিসংখ্যান সরাসরি যাচাইকৃত লেনদেন, অনুমোদিত স্বেচ্ছাসেবক ঘণ্টা এবং রক্তদান রেকর্ড থেকে হিসাব করা হয়।'
-              : 'Every figure below is computed directly from verified SQLite ledger records. Donor identities and patient names are strictly protected.'}
+              : 'Every figure below is computed directly from verified ledger records. Donor identities and patient names are strictly protected.'}
           </p>
         </div>
 

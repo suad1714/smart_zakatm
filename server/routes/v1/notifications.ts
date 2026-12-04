@@ -5,7 +5,7 @@ import {
   listUserNotifications,
   markAllNotificationsRead,
   markNotificationRead,
-} from '../../services/notificationService';
+} from '../../services/operations/notificationService';
 
 const router = Router();
 

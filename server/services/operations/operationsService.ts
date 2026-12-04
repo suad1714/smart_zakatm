@@ -1,9 +1,9 @@
 import crypto from 'node:crypto';
-import { getDb } from '../db/database';
-import { logAuditEvent } from './auditService';
+import { getDb } from '../../db/sqlite/client';
+import { logAuditEvent } from '../auth/auditService';
 import { createNotification } from './notificationService';
-import { CapabilityRole, UserRole } from '../../src/domain/types';
-import { computeHoursBetween } from '../../src/domain/volunteer';
+import { CapabilityRole, UserRole } from '../../../src/domain/types';
+import { computeHoursBetween } from '../../../src/domain/volunteer';
 
 export class OperationsServiceError extends Error {
   constructor(

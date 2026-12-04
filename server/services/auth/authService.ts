@@ -1,8 +1,8 @@
 import crypto from 'node:crypto';
 import bcrypt from 'bcryptjs';
-import { serverConfig } from '../config';
-import { getDb } from '../db/database';
-import { User, UserRole } from '../../src/domain/types';
+import { serverConfig } from '../../config';
+import { getDb } from '../../db/sqlite/client';
+import { User, UserRole } from '../../../src/domain/types';
 import { logAuditEvent } from './auditService';
 
 function mapUserRow(row: Record<string, unknown>): User {

@@ -80,6 +80,11 @@ export function DistributePayPage() {
           }
         }
         setPercents(initial);
+        setError(null);
+      })
+      .catch((err) => {
+        setRecipients([]);
+        setError(err instanceof ApiError ? err.message : 'Unable to load eligible recipients.');
       })
       .finally(() => setLoadingRecipients(false));
   }, [user, authLoaded, giftType, givingDraft?.recipientId, navigate]);

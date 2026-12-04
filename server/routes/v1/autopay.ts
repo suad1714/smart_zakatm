@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { AuthenticatedRequest, requireAuth, requireRole } from '../../middleware/auth';
-import { getDb } from '../../db/database';
-import { logAuditEvent } from '../../services/auditService';
+import { getDb } from '../../db/sqlite/client';
+import { logAuditEvent } from '../../services/auth/auditService';
 import {
   applyAutoPayFailure,
   AUTOPAY_MAX_FAILED_RETRIES,

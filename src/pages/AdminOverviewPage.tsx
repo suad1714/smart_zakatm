@@ -265,12 +265,18 @@ export function AdminOverviewPage() {
   }, [user, authLoaded, navigate, loadOverview, canZakatAdmin, canVolunteerCoord, canBloodCoord]);
 
   const handleDecision = async (caseId: number, decision: 'approve' | 'reject') => {
-    await apiRequest(`/api/v1/admin/cases/${caseId}/review`, {
-      method: 'POST',
-      body: JSON.stringify({ decision }),
-    });
-    setReviewingCase(null);
-    await loadOverview();
+    setError(null);
+    try {
+      await apiRequest(`/api/v1/admin/cases/${caseId}/review`, {
+        method: 'POST',
+        body: JSON.stringify({ decision }),
+      });
+      setReviewingCase(null);
+      await loadOverview();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Unable to save case review decision.');
+      setReviewingCase(null);
+    }
   };
 
   const handleSaveConfig = async () => {
@@ -281,17 +287,21 @@ export function AdminOverviewPage() {
       setConfigMsg('Please enter valid positive BDT/g prices for gold and silver.');
       return;
     }
-    await apiRequest('/api/v1/admin/config', {
-      method: 'PATCH',
-      body: JSON.stringify({
-        goldPricePerGramBdt: parsedGold,
-        silverPricePerGramBdt: parsedSilver,
-        nisabBasis,
-      }),
-    });
-    await refreshConfig();
-    await loadOverview();
-    setConfigMsg('Zakat Nisab configuration updated.');
+    try {
+      await apiRequest('/api/v1/admin/config', {
+        method: 'PATCH',
+        body: JSON.stringify({
+          goldPricePerGramBdt: parsedGold,
+          silverPricePerGramBdt: parsedSilver,
+          nisabBasis,
+        }),
+      });
+      await refreshConfig();
+      await loadOverview();
+      setConfigMsg('Zakat Nisab configuration updated.');
+    } catch (err) {
+      setConfigMsg(err instanceof ApiError ? err.message : 'Unable to save Zakat Nisab configuration.');
+    }
   };
 
   const handleExportDisbursementsCsv = async () => {

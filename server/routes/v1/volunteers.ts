@@ -22,7 +22,7 @@ import {
   updateVolunteerStatusByAdmin,
   VolunteerServiceError,
   withdrawApplication,
-} from '../../services/volunteerService';
+} from '../../services/community/volunteerService';
 import {
   addMemberToVolunteerTeam,
   createVolunteerCategory,
@@ -37,14 +37,14 @@ import {
   redeemAttendanceQrToken,
   removeMemberFromVolunteerTeam,
   toggleVolunteerCategory,
-} from '../../services/operationsService';
+} from '../../services/operations/operationsService';
 import {
   generateVolunteerCertificatePdf,
   generateVolunteerHoursCsvReport,
   generateVolunteerIdCardPdf,
   generateVolunteerReportPdf,
-} from '../../services/reportService';
-import { getDb } from '../../db/database';
+} from '../../services/operations/reportService';
+import { getDb } from '../../db/sqlite/client';
 
 const router = Router();
 

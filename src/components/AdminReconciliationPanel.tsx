@@ -165,7 +165,7 @@ export function AdminReconciliationPanel({
       const kb = Math.max(1, Math.round(res.backup.sizeBytes / 1024));
       setNotice({
         type: 'ok',
-        text: `SQLite snapshot created: ${res.backup.filename} (${kb} KB). Logged in platform audit trail.`,
+        text: `Ledger snapshot created: ${res.backup.filename} (${kb} KB). Logged in platform audit trail.`,
       });
       onMutated?.();
     } catch (err) {
@@ -428,15 +428,15 @@ export function AdminReconciliationPanel({
                 </dd>
               </div>
               <div className="p-3 rounded-xl bg-[#FAF8F4] border border-[#EFECE4]">
-                <dt className="text-[#5C6B62]">Database Engine</dt>
-                <dd className="font-bold text-[#2F5241] mt-0.5 uppercase">
-                  {health.readiness.databaseEngine.replace(/_/g, ' ')}
+                <dt className="text-[#5C6B62]">Ledger Storage</dt>
+                <dd className="font-bold text-[#2F5241] mt-0.5">
+                  {health.readiness.databaseEngine}
                 </dd>
               </div>
               <div className="p-3 rounded-xl bg-[#FAF8F4] border border-[#EFECE4]">
                 <dt className="text-[#5C6B62]">Rate Limiting</dt>
                 <dd className="font-bold text-[#2F5241] mt-0.5">
-                  Persistent SQLite Buckets
+                  {health.readiness.rateLimitStore}
                 </dd>
               </div>
               <div className="p-3 rounded-xl bg-[#FAF8F4] border border-[#EFECE4]">
@@ -479,7 +479,7 @@ export function AdminReconciliationPanel({
             <div className="space-y-3">
               <div className="flex items-center gap-2">
                 <Database className="w-4 h-4 text-[#2F5241]" aria-hidden="true" />
-                <h2 className="text-base font-bold text-[#1D2B24]">Database Integrity & Backup</h2>
+                <h2 className="text-base font-bold text-[#1D2B24]">Ledger Integrity &amp; Snapshot</h2>
               </div>
               <div className="grid grid-cols-2 gap-2 text-xs tabular-nums">
                 <div className="p-2.5 rounded-lg bg-[#FAF8F4] border border-[#EFECE4]">
@@ -508,7 +508,7 @@ export function AdminReconciliationPanel({
               className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-[#2F5241] text-white text-xs font-semibold hover:bg-[#244032] disabled:opacity-60 cursor-pointer"
             >
               <HardDriveDownload className="w-4 h-4" aria-hidden="true" />
-              <span>{backupBusy ? 'Creating snapshot...' : 'Create SQLite Backup Snapshot'}</span>
+              <span>{backupBusy ? 'Creating snapshot...' : 'Create Backup Snapshot'}</span>
             </button>
           </div>
         </div>

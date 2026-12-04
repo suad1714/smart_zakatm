@@ -1,8 +1,8 @@
 import { Router } from 'express';
 import { serverConfig } from '../../config';
 import { AuthenticatedRequest, requireAuth, requireRole } from '../../middleware/auth';
-import { getDb } from '../../db/database';
-import { getZakatConfigFromDb, loadDonationById, loadUserDonations } from '../../db/queries';
+import { getDb } from '../../db/sqlite/client';
+import { getZakatConfigFromDb, loadDonationById, loadUserDonations } from '../../db/sqlite/queries';
 import { calculateZakat } from '../../../src/domain/zakat';
 import { deriveDonorMetrics, filterYearlyZakatStatement } from '../../../src/domain/transactions';
 import {
@@ -15,18 +15,18 @@ import {
   PaymentError,
   processVerifiedPaymentCallback,
   verifyWebhookSignature,
-} from '../../services/paymentAdapters';
+} from '../../services/zakat/paymentAdapters';
 import {
   generateReceiptPdf,
   generateYearlyZakatStatementPdf,
   generateZakatHistorySummaryPdf,
-} from '../../services/pdfService';
-import { logAuditEvent } from '../../services/auditService';
-import { isCloudSqlConfigured } from '../../../src/db/index.ts';
+} from '../../services/zakat/pdfService';
+import { logAuditEvent } from '../../services/auth/auditService';
+import { isCloudSqlConfigured } from '../../db/cloud/client.ts';
 import {
   recordDonationToCloudSql,
   saveZakatCalculationToCloudSql,
-} from '../../../src/db/repository.ts';
+} from '../../db/cloud/repository.ts';
 
 const router = Router();
 router.use(requireAuth, requireRole('donor'));

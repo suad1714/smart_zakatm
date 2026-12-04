@@ -1,12 +1,12 @@
 import { Router } from 'express';
-import { requireFirebaseAuth, type AuthRequest } from '../../../src/middleware/auth.ts';
+import { requireFirebaseAuth, type AuthRequest } from '../../middleware/firebaseAuth.ts';
 import {
   getUserCloudProfileBundle,
   listUserDonationsFromCloudSql,
   listUserZakatCalculationsFromCloudSql,
   recordDonationToCloudSql,
   saveZakatCalculationToCloudSql,
-} from '../../../src/db/repository.ts';
+} from '../../db/cloud/repository.ts';
 
 const router = Router();
 router.use(requireFirebaseAuth);

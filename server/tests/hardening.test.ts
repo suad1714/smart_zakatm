@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { serverConfig, validateSecretStrength } from '../config';
-import { resetDbForTests, getDb } from '../db/database';
+import { resetDbForTests, getDb } from '../db/sqlite/client';
 import { consumeRateLimit } from '../middleware/rateLimit';
 import { createSession } from '../middleware/auth';
 import {
@@ -12,16 +12,16 @@ import {
   registerDonorAccount,
   resetPasswordWithOtp,
   AuthError,
-} from './authService';
+} from '../services/auth/authService';
 import {
   initiateDonationCheckout,
   processVerifiedPaymentCallback,
   reconcileOrRefundDonation,
   PaymentError,
-} from './paymentAdapters';
-import { verifyPublicCode } from './operationsService';
-import { loadUserDonations } from '../db/queries';
-import { generateZakatHistorySummaryPdf } from './pdfService';
+} from '../services/zakat/paymentAdapters';
+import { verifyPublicCode } from '../services/operations/operationsService';
+import { loadUserDonations } from '../db/sqlite/queries';
+import { generateZakatHistorySummaryPdf } from '../services/zakat/pdfService';
 import { buildZakatHistorySummary } from '../../src/domain/zakatSummary';
 
 serverConfig.sqliteDbPath = ':memory:';

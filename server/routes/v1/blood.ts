@@ -24,7 +24,7 @@ import {
   updateBloodDonorProfile,
   updateBloodRequestByRequester,
   updateDonorVerificationByAdmin,
-} from '../../services/bloodService';
+} from '../../services/community/bloodService';
 import {
   createBloodCamp,
   createHospital,
@@ -33,11 +33,11 @@ import {
   listPublicVerifiedBloodRequests,
   OperationsServiceError,
   registerForBloodCamp,
-} from '../../services/operationsService';
+} from '../../services/operations/operationsService';
 import {
   generateBloodDonationsCsvReport,
   generateBloodNetworkReportPdf,
-} from '../../services/reportService';
+} from '../../services/operations/reportService';
 
 const router = Router();
 

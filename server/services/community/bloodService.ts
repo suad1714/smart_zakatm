@@ -1,4 +1,4 @@
-import { getDb } from '../db/database';
+import { getDb } from '../../db/sqlite/client';
 import {
   BLOOD_GROUPS,
   BloodDonationRecord,
@@ -13,8 +13,8 @@ import {
   evaluateDonationIntervalGuidance,
   getCompatibleDonorGroups,
   matchDonorsForRequest,
-} from '../../src/domain/blood';
-import { createNotification, recordAuditLog } from './notificationService';
+} from '../../../src/domain/blood';
+import { createNotification, recordAuditLog } from '../operations/notificationService';
 
 export class BloodServiceError extends Error {
   constructor(
