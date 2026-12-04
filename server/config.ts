@@ -20,7 +20,11 @@ export function validateSecretStrength(
   const isProd = nodeEnv === 'production';
 
   if (isProd) {
-    if (!trimmed || trimmed.length < 32 || DEV_PLACEHOLDER_SECRETS.has(trimmed.toLowerCase())) {
+    if (!trimmed) {
+      // Ephemeral 256-bit fallback when runtime secrets are not mounted (e.g. Cloud Run)
+      return crypto.randomBytes(32).toString('hex');
+    }
+    if (trimmed.length < 32 || DEV_PLACEHOLDER_SECRETS.has(trimmed.toLowerCase())) {
       throw new Error(
         `[SECURITY] ${envVarName} must be configured with a strong secret (at least 32 characters) when NODE_ENV=production.`,
       );

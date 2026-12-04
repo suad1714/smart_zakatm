@@ -1,3 +1,5 @@
+import crypto from 'node:crypto';
+import bcrypt from 'bcryptjs';
 import { Router } from 'express';
 import { serverConfig } from '../../config';
 import {
@@ -22,6 +24,9 @@ import {
   verifyOtpLogin,
 } from '../../services/authService';
 import { getDb } from '../../db/database';
+import { adminAuth } from '../../../src/lib/firebase-admin.ts';
+import { isCloudSqlConfigured } from '../../../src/db/index.ts';
+import { getOrCreateUser } from '../../../src/db/users.ts';
 
 const router = Router();
 
@@ -80,6 +85,86 @@ router.post('/login', authLimiter, (req, res) => {
       return;
     }
     res.status(500).json({ error: { code: 'SERVER_ERROR', message: 'Unable to sign in.' } });
+  }
+});
+
+router.post('/google', authLimiter, async (req, res) => {
+  try {
+    const authHeader = req.headers.authorization;
+    const bearer =
+      typeof authHeader === 'string' && authHeader.startsWith('Bearer ')
+        ? authHeader.slice('Bearer '.length).trim()
+        : '';
+    const idToken = bearer || String(req.body?.idToken || '').trim();
+    if (!idToken) {
+      res.status(401).json({
+        error: { code: 'UNAUTHORIZED', message: 'Missing Google sign-in token.' },
+      });
+      return;
+    }
+
+    const decoded = await adminAuth.verifyIdToken(idToken);
+    const email = (decoded.email || `${decoded.uid}@users.manobshetu.local`).trim().toLowerCase();
+    const displayName = (decoded.name || email.split('@')[0] || 'Manobshetu Member').trim();
+
+    if (isCloudSqlConfigured()) {
+      await getOrCreateUser(decoded.uid, email, displayName);
+    }
+
+    const db = getDb();
+    const nowIso = new Date().toISOString();
+    let row = db
+      .prepare('SELECT * FROM users WHERE LOWER(email) = LOWER(?)')
+      .get(email) as Record<string, unknown> | undefined;
+
+    if (!row) {
+      const randomPasswordHash = bcrypt.hashSync(crypto.randomBytes(18).toString('hex'), 10);
+      const preferredLang = req.body?.preferredLanguage === 'bn' ? 'bn' : 'en';
+      const insert = db
+        .prepare(
+          `INSERT INTO users (name, email, phone, password_hash, role, status, preferred_language, created_at)
+           VALUES (?, ?, NULL, ?, 'donor', 'active', ?, ?)`,
+        )
+        .run(displayName, email, randomPasswordHash, preferredLang, nowIso);
+      row = db
+        .prepare('SELECT * FROM users WHERE id = ?')
+        .get(Number(insert.lastInsertRowid)) as Record<string, unknown>;
+    }
+
+    if (String(row.status) === 'locked') {
+      res.status(423).json({
+        error: { code: 'ACCOUNT_LOCKED', message: 'This account is locked and cannot sign in.' },
+      });
+      return;
+    }
+
+    const userId = Number(row.id);
+    const role = String(row.role) as 'donor' | 'admin' | 'scholar' | 'partner' | 'volunteer_coordinator' | 'blood_coordinator';
+    const token = createSession(userId);
+    setSessionCookie(req, res, token);
+
+    res.json({
+      user: {
+        id: userId,
+        name: String(row.name),
+        email: String(row.email),
+        phone: row.phone ? String(row.phone) : null,
+        role,
+        capabilities: getUserCapabilities(userId, role),
+        status: String(row.status) as 'active' | 'locked',
+        preferredLanguage: String(row.preferred_language) as 'en' | 'bn',
+        createdAt: String(row.created_at),
+      },
+      sessionToken: token,
+    });
+  } catch (err) {
+    console.error('Google Sign-In verification failed:', err);
+    res.status(401).json({
+      error: {
+        code: 'GOOGLE_AUTH_FAILED',
+        message: 'Could not verify Google Sign-In. Please try again.',
+      },
+    });
   }
 });
 

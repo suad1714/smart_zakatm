@@ -1,4 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { signOut } from 'firebase/auth';
 import {
   GiftType,
   LanguageCode,
@@ -8,7 +9,13 @@ import {
 } from '../domain/types';
 import { DEFAULT_ZAKAT_CONFIG } from '../domain/zakat';
 import { getTranslations, TranslationDict } from '../i18n/translations';
-import { apiRequest, clearSessionToken, persistLanguagePreference } from '../services/api';
+import { auth } from '../lib/firebase';
+import {
+  apiRequest,
+  clearFirebaseIdToken,
+  clearSessionToken,
+  persistLanguagePreference,
+} from '../services/api';
 
 export interface GivingDraft {
   type: GiftType;
@@ -114,6 +121,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       await apiRequest('/api/v1/auth/logout', { method: 'POST' });
     } finally {
       clearSessionToken();
+      clearFirebaseIdToken();
+      await signOut(auth).catch(() => {});
       setUser(null);
       navigate('/');
     }

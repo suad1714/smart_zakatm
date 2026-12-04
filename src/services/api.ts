@@ -29,6 +29,20 @@ export function setSessionToken(token: string | null | undefined): void {
   }
 }
 
+let firebaseIdToken: string | null = null;
+
+export function getFirebaseIdToken(): string | null {
+  return firebaseIdToken;
+}
+
+export function setFirebaseIdToken(token: string | null | undefined): void {
+  firebaseIdToken = token || null;
+}
+
+export function clearFirebaseIdToken(): void {
+  firebaseIdToken = null;
+}
+
 export function clearSessionToken(): void {
   setSessionToken(null);
 }
@@ -68,7 +82,9 @@ function isBackendOnlyCommunityRoute(path: string): boolean {
     path.startsWith('/api/v1/admin/reconciliation') ||
     path.startsWith('/api/v1/admin/system') ||
     path.startsWith('/api/v1/public/verify') ||
-    path.startsWith('/api/v1/public/transparency')
+    path.startsWith('/api/v1/public/transparency') ||
+    path.startsWith('/api/v1/cloud') ||
+    path.startsWith('/api/v1/auth/google')
   );
 }
 
@@ -109,7 +125,8 @@ export async function apiRequest<T>(
   headers.set('x-guest-session', getGuestSessionId());
   headers.set('X-Requested-With', 'XMLHttpRequest');
 
-  const token = getSessionToken();
+  const isCloudRoute = path.startsWith('/api/v1/cloud');
+  const token = isCloudRoute ? getFirebaseIdToken() : getSessionToken();
   if (token && !headers.has('Authorization')) {
     headers.set('Authorization', `Bearer ${token}`);
   }
@@ -148,7 +165,11 @@ export async function apiRequest<T>(
 
   if (!res.ok) {
     if (res.status === 401) {
-      clearSessionToken();
+      if (isCloudRoute) {
+        clearFirebaseIdToken();
+      } else {
+        clearSessionToken();
+      }
     }
     let code = 'REQUEST_FAILED';
     let message = `Request failed (${res.status})`;

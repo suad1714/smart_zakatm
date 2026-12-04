@@ -11,6 +11,7 @@ import webhookRoutes from './routes/v1/webhooks';
 import volunteerRoutes from './routes/v1/volunteers';
 import bloodRoutes from './routes/v1/blood';
 import notificationRoutes from './routes/v1/notifications';
+import cloudSqlRoutes from './routes/v1/cloudsql';
 import { serverConfig } from './config';
 
 export function createApiApp() {
@@ -55,6 +56,7 @@ export function createApiApp() {
   app.use('/api/v1/volunteers', volunteerRoutes);
   app.use('/api/v1/blood', bloodRoutes);
   app.use('/api/v1/notifications', notificationRoutes);
+  app.use('/api/v1/cloud', cloudSqlRoutes);
 
   // Centralized API error handler (prevents leaking stack traces to clients)
   app.use((err: unknown, req: Request, res: Response, next: NextFunction) => {

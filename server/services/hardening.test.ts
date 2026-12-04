@@ -35,7 +35,7 @@ function sessionExists(token: string): boolean {
   return Boolean(row);
 }
 
-test('validateSecretStrength enforces strong production secrets and allows dev defaults', () => {
+test('validateSecretStrength enforces strong production secrets and falls back safely when unset', () => {
   assert.throws(
     () =>
       validateSecretStrength(
@@ -50,6 +50,12 @@ test('validateSecretStrength enforces strong production secrets and allows dev d
     () => validateSecretStrength('WEBHOOK_SECRET', 'short', 'production'),
     /WEBHOOK_SECRET/,
   );
+
+  const fallbackSession = validateSecretStrength('SESSION_SECRET', undefined, 'production');
+  const fallbackWebhook = validateSecretStrength('WEBHOOK_SECRET', '', 'production');
+  assert.equal(fallbackSession.length, 64);
+  assert.equal(fallbackWebhook.length, 64);
+  assert.notEqual(fallbackSession, fallbackWebhook);
 
   assert.doesNotThrow(() =>
     validateSecretStrength(

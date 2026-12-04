@@ -22,6 +22,11 @@ import {
   generateZakatHistorySummaryPdf,
 } from '../../services/pdfService';
 import { logAuditEvent } from '../../services/auditService';
+import { isCloudSqlConfigured } from '../../../src/db/index.ts';
+import {
+  recordDonationToCloudSql,
+  saveZakatCalculationToCloudSql,
+} from '../../../src/db/repository.ts';
 
 const router = Router();
 router.use(requireAuth, requireRole('donor'));
@@ -53,7 +58,7 @@ router.get('/calculations', (req: AuthenticatedRequest, res) => {
   });
 });
 
-router.post('/calculations', (req: AuthenticatedRequest, res) => {
+router.post('/calculations', async (req: AuthenticatedRequest, res) => {
   const db = getDb();
   const config = getZakatConfigFromDb();
   const body = req.body ?? {};
@@ -96,6 +101,31 @@ router.post('/calculations', (req: AuthenticatedRequest, res) => {
       result.heldFullLunarYear ? 1 : 0,
       now,
     );
+
+  if (isCloudSqlConfigured()) {
+    try {
+      await saveZakatCalculationToCloudSql(
+        `user:${req.user!.email.toLowerCase()}`,
+        req.user!.email,
+        req.user!.name,
+        {
+          cashBdt: result.cash,
+          goldGrams: result.goldGrams,
+          silverGrams: result.silverGrams,
+          investmentsBdt: result.investments,
+          businessAssetsBdt: result.businessAssets,
+          debtsBdt: result.debts,
+          netWealthBdt: result.netWealth,
+          zakatDueBdt: result.zakatDue,
+          nisabBasis: result.nisabBasis,
+          nisabThresholdBdt: result.nisabThresholdBdt,
+          heldFullLunarYear: result.heldFullLunarYear,
+        },
+      );
+    } catch (cloudErr) {
+      console.error('Cloud SQL calculation sync failed:', cloudErr);
+    }
+  }
 
   res.status(201).json({
     calculation: {
@@ -372,7 +402,7 @@ router.post('/donations/checkout', (req: AuthenticatedRequest, res) => {
   }
 });
 
-router.post('/donations/sandbox-confirm', (req: AuthenticatedRequest, res) => {
+router.post('/donations/sandbox-confirm', async (req: AuthenticatedRequest, res) => {
   try {
     if (serverConfig.paymentMode === 'live') {
       res.status(403).json({
@@ -429,6 +459,27 @@ router.post('/donations/sandbox-confirm', (req: AuthenticatedRequest, res) => {
       outcome: validOutcome,
       actorUserId: req.user!.id,
     });
+
+    if (isCloudSqlConfigured() && finalized.status === 'succeeded') {
+      try {
+        await recordDonationToCloudSql(
+          `user:${req.user!.email.toLowerCase()}`,
+          req.user!.email,
+          req.user!.name,
+          {
+            type: donation.type,
+            amountBdt: donation.amountBdt,
+            paymentMethod: donation.paymentMethod,
+            status: finalized.status,
+            receiptRef: finalized.receiptRef ?? null,
+            summaryLabel: donation.summaryLabel,
+            anonymous: donation.anonymous,
+          },
+        );
+      } catch (cloudErr) {
+        console.error('Cloud SQL donation sync failed:', cloudErr);
+      }
+    }
 
     res.json(finalized);
   } catch (err) {
