@@ -1,11 +1,18 @@
 import express from 'express';
 import path from 'node:path';
 import { createServer as createViteServer } from 'vite';
-import { serverConfig } from './server/config';
+import {
+  assertProductionGuardrails,
+  logStartupConfigurationNotice,
+  serverConfig,
+} from './server/config';
 import { getDb, startAutomatedBackupScheduler } from './server/db/sqlite/client';
 import { createApiApp } from './server/app';
 
 async function startServer() {
+  assertProductionGuardrails();
+  logStartupConfigurationNotice();
+
   // Initialize SQLite relational database & automated daily backup scheduler
   getDb();
   startAutomatedBackupScheduler();

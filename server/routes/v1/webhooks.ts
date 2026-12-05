@@ -1,4 +1,6 @@
 import { Router } from 'express';
+import { serverConfig } from '../../config';
+import { getDb } from '../../db/sqlite/client';
 import { createRateLimiter } from '../../middleware/rateLimit';
 import { InputValidationError, parsePositiveIntId, validatePaymentMethod } from '../../lib/validation';
 import { logSecurityEvent } from '../../services/auth/auditService';
@@ -32,6 +34,16 @@ router.post('/payments/:provider', webhookLimiter, (req, res) => {
     return;
   }
 
+  if (!serverConfig.webhookSecret || serverConfig.paymentMode === 'disabled') {
+    res.status(503).json({
+      error: {
+        code: 'WEBHOOK_DISABLED',
+        message: 'Payment webhook processing is disabled because payment gateways are not configured.',
+      },
+    });
+    return;
+  }
+
   const signature = req.header('x-webhook-signature');
   const rawPayload = (req as unknown as RawBodyRequest).rawBody ?? JSON.stringify(req.body ?? {});
 
@@ -52,8 +64,22 @@ router.post('/payments/:provider', webhookLimiter, (req, res) => {
   }
 
   try {
-    const { donationId: rawDonationId, providerReference, outcome } = req.body ?? {};
+    const { donationId: rawDonationId, providerReference, outcome, amountBdt } = req.body ?? {};
     const donationId = parsePositiveIntId(rawDonationId, 'donation ID');
+    if (amountBdt !== undefined && amountBdt !== null) {
+      const existing = getDb()
+        .prepare('SELECT amount_bdt FROM donations WHERE id = ?')
+        .get(donationId) as { amount_bdt: number } | undefined;
+      if (existing && Math.round(Number(amountBdt)) !== Number(existing.amount_bdt)) {
+        res.status(400).json({
+          error: {
+            code: 'AMOUNT_MISMATCH',
+            message: 'Webhook amount does not match the initiated transaction amount.',
+          },
+        });
+        return;
+      }
+    }
     const validOutcome =
       outcome === 'succeeded' || outcome === 'failed' || outcome === 'cancelled'
         ? outcome

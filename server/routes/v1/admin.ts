@@ -439,7 +439,7 @@ router.get('/system/health', requireRole('admin'), (_req, res) => {
     ).c,
   };
   res.json({
-    readiness: getSystemReadinessSummary(),
+    readiness: getSystemReadinessSummary(getAdminStatusSummary()),
     databaseCounts: counts,
     backups: listDatabaseBackups().slice(0, 7),
     checkedAt: new Date().toISOString(),

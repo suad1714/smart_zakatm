@@ -17,9 +17,18 @@ function mapUserRow(row: Record<string, unknown>): User {
     phone: row.phone ? String(row.phone) : null,
     role: String(row.role) as UserRole,
     status: String(row.status) as 'active' | 'locked',
+    mustChangePassword: Boolean(row.must_change_password),
     preferredLanguage: String(row.preferred_language) as 'en' | 'bn',
     createdAt: String(row.created_at),
   };
+}
+
+function normalizeOtpContact(raw: string): string {
+  const trimmed = raw.trim().normalize('NFC');
+  if (trimmed.includes('@')) {
+    return trimmed.toLowerCase();
+  }
+  return trimmed.replace(/\s+/g, '');
 }
 
 export class AuthError extends Error {
@@ -113,6 +122,13 @@ export function registerDonorAccount(input: {
 export function claimInitialAdminAccount(password: string, clientIp?: string): User {
   const db = getDb();
   const adminEmail = getAdminEmail();
+  if (!adminEmail) {
+    throw new AuthError(
+      'ADMIN_DISABLED',
+      'Administrator email is not configured on this server.',
+      403,
+    );
+  }
   const strongPassword = assertStrongPassword(password, 'Administrator password');
 
   const row = db
@@ -135,7 +151,7 @@ export function claimInitialAdminAccount(password: string, clientIp?: string): U
   const nextHash = bcrypt.hashSync(strongPassword, 10);
   db.prepare(
     `UPDATE users
-     SET password_hash = ?, status = 'active', failed_login_attempts = 0, locked_until = NULL
+     SET password_hash = ?, must_change_password = 0, status = 'active', failed_login_attempts = 0, locked_until = NULL
      WHERE id = ?`,
   ).run(nextHash, Number(row.id));
 
@@ -250,7 +266,7 @@ export function issueOtpCode(contact: string, purpose: 'login' | 'reset'): {
   sandboxOtpPreview: string;
 } {
   const db = getDb();
-  const cleanContact = contact.trim();
+  const cleanContact = normalizeOtpContact(contact);
   if (!cleanContact || cleanContact.length < 5 || cleanContact.length > 180) {
     throw new AuthError('INVALID_CONTACT', 'Please provide a valid phone number or email.');
   }
@@ -277,7 +293,7 @@ export function issueOtpCode(contact: string, purpose: 'login' | 'reset'): {
   };
 }
 
-function consumeValidOtpCode(
+function consumeValidOtpCodeAtomic(
   cleanContact: string,
   code: string,
   purpose: 'login' | 'reset',
@@ -337,82 +353,104 @@ function consumeValidOtpCode(
     );
   }
 
+  const claimResult = db
+    .prepare('UPDATE otp_codes SET used = 1 WHERE id = ? AND used = 0')
+    .run(latestOtp.id);
+  if (Number(claimResult.changes || 0) !== 1) {
+    throw new AuthError(
+      'INVALID_OTP',
+      purpose === 'login' ? 'Invalid or expired verification code.' : 'Invalid or expired recovery code.',
+      401,
+    );
+  }
+
   return Number(latestOtp.id);
 }
 
 export function verifyOtpLogin(phoneOrEmail: string, code: string): User {
   const db = getDb();
-  const cleanContact = phoneOrEmail.trim();
+  const cleanContact = normalizeOtpContact(phoneOrEmail);
   const now = new Date();
   const nowIso = now.toISOString();
 
-  const otpId = consumeValidOtpCode(cleanContact, code, 'login');
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    consumeValidOtpCodeAtomic(cleanContact, code, 'login');
 
-  const existing = db
-    .prepare('SELECT * FROM users WHERE phone = ? OR LOWER(email) = LOWER(?)')
-    .get(cleanContact, cleanContact) as Record<string, unknown> | undefined;
+    const existing = db
+      .prepare('SELECT * FROM users WHERE phone = ? OR LOWER(email) = LOWER(?)')
+      .get(cleanContact, cleanContact) as Record<string, unknown> | undefined;
 
-  if (existing) {
-    if (existing.locked_until && new Date(String(existing.locked_until)).getTime() > now.getTime()) {
-      throw new AuthError('ACCOUNT_LOCKED', 'This account is temporarily locked and cannot sign in.', 423);
+    if (existing) {
+      if (existing.locked_until && new Date(String(existing.locked_until)).getTime() > now.getTime()) {
+        throw new AuthError('ACCOUNT_LOCKED', 'This account is temporarily locked and cannot sign in.', 423);
+      }
+      if (String(existing.status) === 'locked' && !existing.locked_until) {
+        throw new AuthError('ACCOUNT_LOCKED', 'This account is locked and cannot sign in.', 423);
+      }
+      db.prepare(
+        `UPDATE users SET failed_login_attempts = 0, locked_until = NULL, status = 'active' WHERE id = ?`,
+      ).run(Number(existing.id));
+      db.exec('COMMIT');
+      return mapUserRow(existing);
     }
-    if (String(existing.status) === 'locked' && !existing.locked_until) {
-      throw new AuthError('ACCOUNT_LOCKED', 'This account is locked and cannot sign in.', 423);
-    }
-    db.prepare('UPDATE otp_codes SET used = 1 WHERE id = ?').run(otpId);
-    db.prepare(
-      `UPDATE users SET failed_login_attempts = 0, locked_until = NULL, status = 'active' WHERE id = ?`,
-    ).run(Number(existing.id));
-    return mapUserRow(existing);
+
+    // Create new donor profile cleanly for first-time verified phone OTP user
+    const randomPasswordHash = bcrypt.hashSync(crypto.randomBytes(16).toString('hex'), 10);
+    const generatedEmail = `donor_${crypto.randomBytes(4).toString('hex')}@phone.smartzakat.local`;
+    const res = db
+      .prepare(
+        `INSERT INTO users (name, email, phone, password_hash, role, status, must_change_password, preferred_language, created_at)
+         VALUES (?, ?, ?, ?, 'donor', 'active', 0, 'en', ?)`,
+      )
+      .run('Manobshetu Member', generatedEmail, cleanContact, randomPasswordHash, nowIso);
+
+    const created = db
+      .prepare('SELECT * FROM users WHERE id = ?')
+      .get(Number(res.lastInsertRowid)) as Record<string, unknown>;
+    db.exec('COMMIT');
+    return mapUserRow(created);
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
   }
-
-  db.prepare('UPDATE otp_codes SET used = 1 WHERE id = ?').run(otpId);
-
-  // Create new donor profile cleanly for first-time verified phone OTP user
-  const randomPasswordHash = bcrypt.hashSync(crypto.randomBytes(16).toString('hex'), 10);
-  const generatedEmail = `donor_${crypto.randomBytes(4).toString('hex')}@phone.smartzakat.local`;
-  const res = db
-    .prepare(
-      `INSERT INTO users (name, email, phone, password_hash, role, status, preferred_language, created_at)
-       VALUES (?, ?, ?, ?, 'donor', 'active', 'en', ?)`,
-    )
-    .run('Manobshetu Member', generatedEmail, cleanContact, randomPasswordHash, nowIso);
-
-  const created = db
-    .prepare('SELECT * FROM users WHERE id = ?')
-    .get(Number(res.lastInsertRowid)) as Record<string, unknown>;
-  return mapUserRow(created);
 }
 
 export function resetPasswordWithOtp(contact: string, code: string, newPassword: string): void {
   const db = getDb();
   const strongPassword = assertStrongPassword(newPassword, 'New password');
-  const cleanContact = contact.trim();
+  const cleanContact = normalizeOtpContact(contact);
 
-  const otpId = consumeValidOtpCode(cleanContact, code, 'reset');
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    consumeValidOtpCodeAtomic(cleanContact, code, 'reset');
 
-  const user = db
-    .prepare('SELECT id, password_hash FROM users WHERE LOWER(email) = LOWER(?) OR phone = ?')
-    .get(cleanContact, cleanContact) as { id: number; password_hash: string } | undefined;
+    const user = db
+      .prepare('SELECT id, password_hash FROM users WHERE LOWER(email) = LOWER(?) OR phone = ?')
+      .get(cleanContact, cleanContact) as { id: number; password_hash: string } | undefined;
 
-  if (!user) {
-    throw new AuthError('NOT_FOUND', 'No account found for this contact.', 404);
+    if (!user) {
+      throw new AuthError('NOT_FOUND', 'No account found for this contact.', 404);
+    }
+
+    const hash = bcrypt.hashSync(strongPassword, 10);
+    db.prepare(
+      `UPDATE users SET password_hash = ?, must_change_password = 0, failed_login_attempts = 0, locked_until = NULL, status = 'active' WHERE id = ?`,
+    ).run(hash, user.id);
+    // Revoke all existing sessions on password reset
+    db.prepare('DELETE FROM sessions WHERE user_id = ?').run(user.id);
+    db.exec('COMMIT');
+
+    logAuditEvent({
+      actorUserId: user.id,
+      action: 'PASSWORD_RESET_SESSIONS_REVOKED',
+      entityType: 'user',
+      entityId: user.id,
+    });
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
   }
-
-  const hash = bcrypt.hashSync(strongPassword, 10);
-  db.prepare('UPDATE otp_codes SET used = 1 WHERE id = ?').run(otpId);
-  db.prepare(
-    `UPDATE users SET password_hash = ?, failed_login_attempts = 0, locked_until = NULL, status = 'active' WHERE id = ?`,
-  ).run(hash, user.id);
-  // Revoke all existing sessions on password reset
-  db.prepare('DELETE FROM sessions WHERE user_id = ?').run(user.id);
-
-  logAuditEvent({
-    actorUserId: user.id,
-    action: 'PASSWORD_RESET_SESSIONS_REVOKED',
-    entityType: 'user',
-    entityId: user.id,
-  });
 }
 
 export function changeUserPassword(
@@ -446,7 +484,10 @@ export function changeUserPassword(
   }
 
   const nextHash = bcrypt.hashSync(strongPassword, 10);
-  db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(nextHash, userId);
+  db.prepare('UPDATE users SET password_hash = ?, must_change_password = 0 WHERE id = ?').run(
+    nextHash,
+    userId,
+  );
 
   if (keepSessionToken) {
     const keepHash = hashSessionToken(keepSessionToken);

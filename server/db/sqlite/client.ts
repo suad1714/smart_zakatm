@@ -3,13 +3,24 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import bcrypt from 'bcryptjs';
 import { serverConfig } from '../../config';
+import { validatePasswordStrength } from '../../lib/validation';
 
 let dbInstance: DatabaseSync | null = null;
+let initializedDbPath: string | null = null;
 
 export function getDb(): DatabaseSync {
-  if (dbInstance) return dbInstance;
-
   const dbPath = serverConfig.sqliteDbPath;
+  if (dbInstance && initializedDbPath === dbPath) return dbInstance;
+  if (dbInstance && initializedDbPath !== dbPath) {
+    try {
+      dbInstance.close();
+    } catch {
+      // Ignore close error on stale handle
+    }
+    dbInstance = null;
+    initializedDbPath = null;
+  }
+
   if (dbPath !== ':memory:') {
     const dir = path.dirname(path.resolve(dbPath));
     fs.mkdirSync(dir, { recursive: true });
@@ -29,32 +40,89 @@ export function getDb(): DatabaseSync {
   cleanupLegacyDemoAndEnsureAdmin(db);
 
   dbInstance = db;
+  initializedDbPath = dbPath;
   return db;
 }
 
-const DEFAULT_ADMIN_EMAIL = (process.env.ADMIN_EMAIL || 'manobshetuadmin@gmail.com').trim().toLowerCase();
+const DEV_FALLBACK_ADMIN_EMAIL = 'manobshetuadmin@gmail.com';
 export const ADMIN_CLAIM_SENTINEL = '!UNCLAIMED!';
 const MAX_RETAINED_BACKUPS = 14;
 let backupSchedulerTimer: NodeJS.Timeout | null = null;
 
+function resolveConfiguredAdminEmail(db?: DatabaseSync): string {
+  const envEmail = (process.env.ADMIN_EMAIL || '').trim().toLowerCase();
+  if (envEmail) {
+    if (envEmail.length > 180 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(envEmail)) {
+      throw new Error('[CONFIG] ADMIN_EMAIL must be a valid email address.');
+    }
+    return envEmail;
+  }
+
+  if (serverConfig.nodeEnv === 'production') {
+    if (db) {
+      const existing = db
+        .prepare(`SELECT email FROM users WHERE role = 'admin' ORDER BY id ASC LIMIT 1`)
+        .get() as { email: string } | undefined;
+      if (existing?.email) return String(existing.email).trim().toLowerCase();
+    }
+    return '';
+  }
+
+  return DEV_FALLBACK_ADMIN_EMAIL;
+}
+
 function resolveInitialAdminPasswordHash(): string | null {
   const envPass = process.env.ADMIN_INITIAL_PASSWORD;
-  if (envPass && envPass.length >= 8) {
-    return bcrypt.hashSync(envPass, 10);
+  if (envPass === undefined || envPass === '') {
+    return null;
   }
-  return null;
+  const strongPassword = validatePasswordStrength(envPass, 'ADMIN_INITIAL_PASSWORD');
+  return bcrypt.hashSync(strongPassword, 10);
 }
 
 export function getAdminEmail(): string {
-  return DEFAULT_ADMIN_EMAIL;
+  return resolveConfiguredAdminEmail(dbInstance ?? undefined);
 }
 
 export function isAdminSetupPending(): boolean {
   const db = getDb();
+  const adminEmail = resolveConfiguredAdminEmail(db);
+  if (!adminEmail) return false;
   const row = db
     .prepare(`SELECT password_hash FROM users WHERE LOWER(email) = LOWER(?) LIMIT 1`)
-    .get(DEFAULT_ADMIN_EMAIL) as { password_hash: string } | undefined;
+    .get(adminEmail) as { password_hash: string } | undefined;
   return !row || row.password_hash === ADMIN_CLAIM_SENTINEL;
+}
+
+export function getAdminStatusSummary(): {
+  adminConfigured: boolean;
+  adminSetupPending: boolean;
+  adminMustChangePassword: boolean;
+} {
+  const db = getDb();
+  const adminEmail = resolveConfiguredAdminEmail(db);
+  if (!adminEmail) {
+    return {
+      adminConfigured: false,
+      adminSetupPending: false,
+      adminMustChangePassword: false,
+    };
+  }
+  const row = db
+    .prepare(`SELECT password_hash, must_change_password FROM users WHERE LOWER(email) = LOWER(?) LIMIT 1`)
+    .get(adminEmail) as { password_hash: string; must_change_password?: number } | undefined;
+  if (!row || row.password_hash === ADMIN_CLAIM_SENTINEL) {
+    return {
+      adminConfigured: false,
+      adminSetupPending: true,
+      adminMustChangePassword: false,
+    };
+  }
+  return {
+    adminConfigured: true,
+    adminSetupPending: false,
+    adminMustChangePassword: Boolean(row.must_change_password),
+  };
 }
 
 function getBackupDirectory(): string {
@@ -208,6 +276,7 @@ export function startAutomatedBackupScheduler(): void {
 
 export function resetDbForTests(db: DatabaseSync): void {
   dbInstance = db;
+  initializedDbPath = db ? serverConfig.sqliteDbPath : null;
 }
 
 function initializeSchema(db: DatabaseSync): void {
@@ -815,20 +884,31 @@ const LEGACY_DEMO_EMAILS = [
 ];
 
 function ensureSchemaMigrations(db: DatabaseSync): void {
+  ensureColumnExists(db, 'users', 'must_change_password', 'INTEGER NOT NULL DEFAULT 0');
   ensureColumnExists(db, 'donations', 'refunded_at', 'TEXT');
   ensureColumnExists(db, 'donations', 'refund_reason', 'TEXT');
   ensureColumnExists(db, 'donations', 'reconciled_at', 'TEXT');
   ensureColumnExists(db, 'donations', 'reconciled_by', 'INTEGER');
+  ensureColumnExists(db, 'donations', 'transaction_mode', "TEXT NOT NULL DEFAULT 'mock'");
+  ensureColumnExists(db, 'donations', 'expires_at', 'TEXT');
   ensureColumnExists(db, 'zakat_calculations', 'business_assets', 'INTEGER NOT NULL DEFAULT 0');
   ensureColumnExists(db, 'otp_codes', 'attempts', 'INTEGER NOT NULL DEFAULT 0');
 }
 
-function ensureSoleAdminAccount(db: DatabaseSync): number {
+function ensureSoleAdminAccount(db: DatabaseSync): number | null {
   const now = new Date().toISOString();
+  const adminEmail = resolveConfiguredAdminEmail(db);
+  if (!adminEmail) {
+    console.warn(
+      '[Manobshetu Config] Admin auto-initialization skipped in production because ADMIN_EMAIL is not configured.',
+    );
+    return null;
+  }
+
   const envHash = resolveInitialAdminPasswordHash();
   const existing = db
     .prepare(`SELECT id, password_hash FROM users WHERE LOWER(email) = LOWER(?) LIMIT 1`)
-    .get(DEFAULT_ADMIN_EMAIL) as { id: number; password_hash: string } | undefined;
+    .get(adminEmail) as { id: number; password_hash: string } | undefined;
 
   let adminId: number;
   if (existing) {
@@ -841,6 +921,7 @@ function ensureSoleAdminAccount(db: DatabaseSync): number {
              role = 'admin',
              status = 'active',
              password_hash = ?,
+             must_change_password = 1,
              failed_login_attempts = 0,
              locked_until = NULL
          WHERE id = ?`,
@@ -852,12 +933,13 @@ function ensureSoleAdminAccount(db: DatabaseSync): number {
     }
   } else {
     const initialHash = envHash || ADMIN_CLAIM_SENTINEL;
+    const mustChange = envHash ? 1 : 0;
     const res = db
       .prepare(
-        `INSERT INTO users (name, email, phone, password_hash, role, status, preferred_language, created_at)
-         VALUES ('Manobshetu Admin', ?, NULL, ?, 'admin', 'active', 'en', ?)`,
+        `INSERT INTO users (name, email, phone, password_hash, role, status, must_change_password, preferred_language, created_at)
+         VALUES ('Manobshetu Admin', ?, NULL, ?, 'admin', 'active', ?, 'en', ?)`,
       )
-      .run(DEFAULT_ADMIN_EMAIL, initialHash, now);
+      .run(adminEmail, initialHash, mustChange, now);
     adminId = Number(res.lastInsertRowid);
   }
 
@@ -1113,12 +1195,13 @@ function ensureApprovedKnowledgeItems(db: DatabaseSync): void {
 function ensureCommunityModulesSeeded(db: DatabaseSync): void {
   const now = new Date().toISOString();
   const adminId = ensureSoleAdminAccount(db);
+  const adminEmail = resolveConfiguredAdminEmail(db) || 'admin@manobshetu.local';
 
   // Seed upcoming public Volunteer Opportunities only if empty (no pre-seeded demo volunteers or blood donors)
   const oppCount = db.prepare(`SELECT COUNT(*) as cnt FROM volunteer_opportunities`).get() as {
     cnt: number;
   };
-  if (oppCount.cnt === 0) {
+  if (oppCount.cnt === 0 && adminId !== null) {
     const insertOpp = db.prepare(
       `INSERT INTO volunteer_opportunities (
         title, description, category, location, district, area,
@@ -1146,7 +1229,7 @@ function ensureCommunityModulesSeeded(db: DatabaseSync): void {
       'Check in beneficiaries, pack dry food kits, guide distribution queues, and maintain kit inventory.',
       'Manobshetu Coordinator',
       '+8801700000000',
-      DEFAULT_ADMIN_EMAIL,
+      adminEmail,
       JSON.stringify(['Morning Shift (08:30 - 11:30)', 'Midday Shift (11:30 - 14:30)']),
       JSON.stringify([
         { teamName: 'Registration Team', requiredCount: 4 },
@@ -1178,7 +1261,7 @@ function ensureCommunityModulesSeeded(db: DatabaseSync): void {
       'Guide blood donors through check-in, refreshment station, and hospital screening desk.',
       'Manobshetu Coordinator',
       '+8801700000000',
-      DEFAULT_ADMIN_EMAIL,
+      adminEmail,
       JSON.stringify(['Shift A (09:00 - 12:30)', 'Shift B (12:30 - 16:00)']),
       JSON.stringify([
         { teamName: 'Donor Welcome Desk', requiredCount: 5 },
@@ -1209,7 +1292,7 @@ function ensureCommunityModulesSeeded(db: DatabaseSync): void {
       'Organize patient tokens, assist elderly visitors, and help log prescription handouts.',
       'Manobshetu Coordinator',
       '+8801700000000',
-      DEFAULT_ADMIN_EMAIL,
+      adminEmail,
       JSON.stringify(['Full Day (09:00 - 15:00)']),
       JSON.stringify([
         { teamName: 'Token & Intake Desk', requiredCount: 4 },
@@ -1296,7 +1379,7 @@ function ensureOperationsModulesSeeded(db: DatabaseSync): void {
 
   // 4. Seed Upcoming Blood Donation Camps
   const existingCamps = db.prepare(`SELECT COUNT(*) as cnt FROM blood_donation_camps`).get() as { cnt: number };
-  if (existingCamps.cnt === 0) {
+  if (existingCamps.cnt === 0 && adminId !== null) {
     db.prepare(
       `INSERT INTO blood_donation_camps (
         camp_code, title, description, organizer, venue, district, division,
@@ -1311,16 +1394,17 @@ function ensureOperationsModulesSeeded(db: DatabaseSync): void {
 
 function cleanupLegacyDemoAndEnsureAdmin(db: DatabaseSync): void {
   const adminId = ensureSoleAdminAccount(db);
+  const adminEmail = resolveConfiguredAdminEmail(db);
 
-  // Identify legacy demo accounts and any legacy non-donor staff accounts other than DEFAULT_ADMIN_EMAIL
+  // Identify legacy demo accounts and any legacy non-donor staff accounts other than configured admin
   const placeholders = LEGACY_DEMO_EMAILS.map(() => '?').join(', ');
   const legacyRows = db
     .prepare(
       `SELECT id FROM users
        WHERE LOWER(email) IN (${placeholders})
-          OR (role != 'donor' AND LOWER(email) != LOWER(?))`,
+          OR (role != 'donor' AND (? = '' OR LOWER(email) != LOWER(?)))`,
     )
-    .all(...LEGACY_DEMO_EMAILS, DEFAULT_ADMIN_EMAIL) as { id: number }[];
+    .all(...LEGACY_DEMO_EMAILS, adminEmail, adminEmail) as { id: number }[];
   const legacyUserIds = legacyRows.map((r) => Number(r.id)).filter((id) => id !== adminId);
 
   const tx = () => {
@@ -1379,14 +1463,16 @@ function cleanupLegacyDemoAndEnsureAdmin(db: DatabaseSync): void {
        WHERE title = 'Mirpur Emergency Relief Distribution'`,
     ).run();
 
-    db.prepare(
-      `UPDATE volunteer_opportunities
-       SET coordinator_name = 'Manobshetu Coordinator',
-           coordinator_phone = '+8801700000000',
-           coordinator_email = ?,
-           created_by = ?
-       WHERE LOWER(coordinator_email) IN ('vcoord@smartzakat.org', 'bcoord@smartzakat.org', 'vol.coord@manobshetu.org')`,
-    ).run(DEFAULT_ADMIN_EMAIL, adminId);
+    if (adminId !== null) {
+      db.prepare(
+        `UPDATE volunteer_opportunities
+         SET coordinator_name = 'Manobshetu Coordinator',
+             coordinator_phone = '+8801700000000',
+             coordinator_email = ?,
+             created_by = ?
+         WHERE LOWER(coordinator_email) IN ('vcoord@smartzakat.org', 'bcoord@smartzakat.org', 'vol.coord@manobshetu.org')`,
+      ).run(adminEmail, adminId);
+    }
 
     db.prepare(
       `DELETE FROM volunteer_profiles WHERE volunteer_code IN ('VOL-1001', 'VOL-1002')`,
@@ -1445,7 +1531,7 @@ function cleanupLegacyDemoAndEnsureAdmin(db: DatabaseSync): void {
     db.prepare(`DELETE FROM audit_logs WHERE entity_type = 'platform' AND action = 'SYSTEM_SEEDED'`).run();
 
     // 4. Clean up all foreign-key references to legacy/removed user IDs, then delete those users
-    if (legacyUserIds.length > 0) {
+    if (legacyUserIds.length > 0 && adminId !== null) {
       const idMarks = legacyUserIds.map(() => '?').join(', ');
 
       // Reassign administrative/coordinator ownership references to sole admin

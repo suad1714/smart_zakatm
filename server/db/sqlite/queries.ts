@@ -6,6 +6,7 @@ import {
   PaymentMethod,
   PaymentStatus,
   Receipt,
+  TransactionMode,
   ZakatConfig,
 } from '../../../src/domain/types';
 import { serverConfig } from '../../config';
@@ -109,6 +110,12 @@ function hydrateDonations(rows: Record<string, unknown>[]): Donation[] {
       status: String(d.status) as PaymentStatus,
       providerReference: d.provider_reference ? String(d.provider_reference) : null,
       isSandbox: Boolean(d.is_sandbox),
+      transactionMode: (d.transaction_mode
+        ? String(d.transaction_mode)
+        : Boolean(d.is_sandbox)
+          ? 'mock'
+          : 'live') as TransactionMode,
+      expiresAt: d.expires_at ? String(d.expires_at) : null,
       isDemo: Boolean(d.is_demo),
       planId: d.plan_id ? Number(d.plan_id) : null,
       summaryLabel: String(d.summary_label),

@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { getPaymentAvailability, serverConfig } from '../../config';
 import { getDb } from '../../db/sqlite/client';
 import { getZakatConfigFromDb } from '../../db/sqlite/queries';
 import { verifyPublicCode } from '../../services/operations/operationsService';
@@ -15,6 +16,15 @@ const publicVerifyLimiter = createRateLimiter({
 
 router.get('/config', (_req, res) => {
   res.json({ config: getZakatConfigFromDb() });
+});
+
+router.get('/payment-providers', (_req, res) => {
+  const availability = getPaymentAvailability(
+    process.env,
+    serverConfig.nodeEnv,
+    serverConfig.paymentMode,
+  );
+  res.json(availability);
 });
 
 router.get('/impact', (_req, res) => {

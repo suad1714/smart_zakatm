@@ -24,7 +24,12 @@ import {
   updateUserProfile,
   verifyOtpLogin,
 } from '../../services/auth/authService';
-import { getAdminEmail, getDb, isAdminSetupPending } from '../../db/sqlite/client';
+import {
+  getAdminEmail,
+  getAdminStatusSummary,
+  getDb,
+  isAdminSetupPending,
+} from '../../db/sqlite/client';
 import { adminAuth } from '../../lib/firebaseAdmin.ts';
 import { isCloudSqlConfigured } from '../../db/cloud/client.ts';
 import { getOrCreateUser } from '../../db/cloud/users.ts';
@@ -67,9 +72,12 @@ router.get('/me', (req: AuthenticatedRequest, res) => {
 
 router.get('/admin-setup-status', (_req, res) => {
   const needsClaim = isAdminSetupPending();
+  const adminEmail = getAdminEmail();
+  const status = getAdminStatusSummary();
   res.json({
     needsClaim,
-    adminEmail: needsClaim ? getAdminEmail() : null,
+    adminEmail: needsClaim && adminEmail ? adminEmail : null,
+    adminConfigured: status.adminConfigured,
   });
 });
 
@@ -204,6 +212,7 @@ router.post('/google', authLimiter, async (req, res) => {
         role,
         capabilities: getUserCapabilities(userId, role),
         status: String(row.status) as 'active' | 'locked',
+        mustChangePassword: Boolean(row.must_change_password),
         preferredLanguage: String(row.preferred_language) as 'en' | 'bn',
         createdAt: String(row.created_at),
       },
@@ -223,12 +232,16 @@ router.post('/otp/send', otpSendLimiter, (req, res) => {
   try {
     const { phone } = req.body ?? {};
     const otp = issueOtpCode(String(phone || ''), 'login');
+    const previewEnabled =
+      serverConfig.nodeEnv !== 'production' && serverConfig.allowSandboxOtpPreview;
     const responseBody: Record<string, unknown> = {
       sent: true,
-      sandbox: serverConfig.paymentMode === 'sandbox',
+      sandbox: serverConfig.paymentMode === 'sandbox' || serverConfig.paymentMode === 'mock',
+      otpPreviewEnabled: previewEnabled,
+      otpProviderConfigured: serverConfig.otpProviderConfigured,
       expiresAt: otp.expiresAt,
     };
-    if (serverConfig.allowSandboxOtpPreview) {
+    if (previewEnabled) {
       responseBody.sandboxCodeHint = otp.sandboxOtpPreview;
     }
     res.json(responseBody);
@@ -263,12 +276,16 @@ router.post('/password/reset-request', otpSendLimiter, (req, res) => {
   try {
     const { contact } = req.body ?? {};
     const otp = issueOtpCode(String(contact || ''), 'reset');
+    const previewEnabled =
+      serverConfig.nodeEnv !== 'production' && serverConfig.allowSandboxOtpPreview;
     const responseBody: Record<string, unknown> = {
       sent: true,
-      sandbox: serverConfig.paymentMode === 'sandbox',
+      sandbox: serverConfig.paymentMode === 'sandbox' || serverConfig.paymentMode === 'mock',
+      otpPreviewEnabled: previewEnabled,
+      otpProviderConfigured: serverConfig.otpProviderConfigured,
       expiresAt: otp.expiresAt,
     };
-    if (serverConfig.allowSandboxOtpPreview) {
+    if (previewEnabled) {
       responseBody.sandboxCodeHint = otp.sandboxOtpPreview;
     }
     res.json(responseBody);

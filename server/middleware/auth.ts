@@ -133,7 +133,7 @@ export function attachSessionUser(req: AuthenticatedRequest, res: Response, next
   const db = getDb();
   const row = db
     .prepare(
-      `SELECT s.token, s.expires_at, u.id, u.name, u.email, u.phone, u.role, u.status, u.preferred_language, u.created_at
+      `SELECT s.token, s.expires_at, u.id, u.name, u.email, u.phone, u.role, u.status, u.must_change_password, u.preferred_language, u.created_at
        FROM sessions s
        JOIN users u ON u.id = s.user_id
        WHERE s.token = ?`,
@@ -177,6 +177,7 @@ export function attachSessionUser(req: AuthenticatedRequest, res: Response, next
     role: baseRole,
     capabilities: getUserCapabilities(userId, baseRole),
     status: String(row.status) as 'active' | 'locked',
+    mustChangePassword: Boolean(row.must_change_password),
     preferredLanguage: String(row.preferred_language) as 'en' | 'bn',
     createdAt: String(row.created_at),
   };

@@ -5,8 +5,12 @@ coverage/
 .data/
 data/
 backups/
+*.db
+*.db-wal
+*.db-shm
 .DS_Store
 *.log
-.env*
+.env
+.env.*
 !.env.example
 .playwright-cli/

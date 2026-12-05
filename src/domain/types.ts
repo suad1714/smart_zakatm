@@ -20,7 +20,42 @@ export type GiftType = 'zakat' | 'donation';
 
 export type PaymentMethod = 'bkash' | 'nagad' | 'card' | 'bank_transfer';
 
+export type TransactionMode = 'mock' | 'sandbox' | 'live';
+
 export type PaymentStatus = 'pending' | 'succeeded' | 'failed' | 'cancelled' | 'refunded';
+
+export type PaymentModeSetting = 'disabled' | 'mock' | 'sandbox' | 'live';
+
+export type GatewayId = 'bkash' | 'nagad' | 'sslcommerz';
+
+export interface GatewayAvailabilityStatus {
+  id: GatewayId;
+  displayName: string;
+  configured: boolean;
+  enabled: boolean;
+  mode: 'disabled' | 'mock' | 'sandbox' | 'live' | 'unavailable';
+  available: boolean;
+  isTestMode: boolean;
+  message: string;
+}
+
+export interface PaymentMethodAvailability {
+  id: PaymentMethod;
+  gatewayId: GatewayId;
+  label: string;
+  mode: 'disabled' | 'mock' | 'sandbox' | 'live' | 'unavailable';
+  available: boolean;
+  isTestMode: boolean;
+  message: string;
+}
+
+export interface PaymentAvailabilityResponse {
+  paymentMode: PaymentModeSetting;
+  anyAvailable: boolean;
+  globalNotice: string;
+  providers: Record<GatewayId, GatewayAvailabilityStatus>;
+  methods: PaymentMethodAvailability[];
+}
 
 export type NisabBasis = 'silver' | 'gold';
 
@@ -42,6 +77,7 @@ export interface User {
   role: UserRole;
   capabilities?: CapabilityRole[];
   status: 'active' | 'locked';
+  mustChangePassword?: boolean;
   preferredLanguage: LanguageCode;
   createdAt: string;
 }
@@ -192,6 +228,8 @@ export interface Donation {
   status: PaymentStatus;
   providerReference: string | null;
   isSandbox: boolean;
+  transactionMode?: TransactionMode;
+  expiresAt?: string | null;
   isDemo: boolean;
   planId: number | null;
   summaryLabel: string;
