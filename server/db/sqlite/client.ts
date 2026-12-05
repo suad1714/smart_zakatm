@@ -26,9 +26,121 @@ export function getDb(): DatabaseSync {
   ensureApprovedKnowledgeItems(db);
   ensureCommunityModulesSeeded(db);
   ensureOperationsModulesSeeded(db);
+  cleanupLegacyDemoAndEnsureAdmin(db);
 
   dbInstance = db;
   return db;
+}
+
+const DEFAULT_ADMIN_EMAIL = (process.env.ADMIN_EMAIL || 'manobshetuadmin@gmail.com').trim().toLowerCase();
+export const ADMIN_CLAIM_SENTINEL = '!UNCLAIMED!';
+const MAX_RETAINED_BACKUPS = 14;
+let backupSchedulerTimer: NodeJS.Timeout | null = null;
+
+function resolveInitialAdminPasswordHash(): string | null {
+  const envPass = process.env.ADMIN_INITIAL_PASSWORD;
+  if (envPass && envPass.length >= 8) {
+    return bcrypt.hashSync(envPass, 10);
+  }
+  return null;
+}
+
+export function getAdminEmail(): string {
+  return DEFAULT_ADMIN_EMAIL;
+}
+
+export function isAdminSetupPending(): boolean {
+  const db = getDb();
+  const row = db
+    .prepare(`SELECT password_hash FROM users WHERE LOWER(email) = LOWER(?) LIMIT 1`)
+    .get(DEFAULT_ADMIN_EMAIL) as { password_hash: string } | undefined;
+  return !row || row.password_hash === ADMIN_CLAIM_SENTINEL;
+}
+
+function getBackupDirectory(): string {
+  const dbPath = serverConfig.sqliteDbPath;
+  const baseDir = dbPath === ':memory:' ? process.cwd() : path.dirname(path.resolve(dbPath));
+  return path.resolve(baseDir, 'backups');
+}
+
+function enforceBackupPermissions(dir: string, filePath?: string): void {
+  try {
+    fs.chmodSync(dir, 0o700);
+    if (filePath) {
+      fs.chmodSync(filePath, 0o600);
+    }
+  } catch {
+    // Ignore chmod failures on filesystems that do not support POSIX modes
+  }
+}
+
+function pruneOldBackups(backupDir: string): void {
+  try {
+    const files = fs
+      .readdirSync(backupDir)
+      .filter((f) => f.startsWith('manobshetu-backup-') && f.endsWith('.db'))
+      .sort()
+      .reverse();
+    for (const stale of files.slice(MAX_RETAINED_BACKUPS)) {
+      const target = path.resolve(backupDir, stale);
+      if (target.startsWith(backupDir + path.sep)) {
+        fs.rmSync(target, { force: true });
+      }
+    }
+  } catch {
+    // Best-effort pruning
+  }
+}
+
+export function listDatabaseBackups(): Array<{
+  filename: string;
+  sizeBytes: number;
+  createdAt: string;
+}> {
+  if (serverConfig.sqliteDbPath === ':memory:') return [];
+  const backupDir = getBackupDirectory();
+  if (!fs.existsSync(backupDir)) return [];
+
+  return fs
+    .readdirSync(backupDir)
+    .filter((f) => f.startsWith('manobshetu-backup-') && f.endsWith('.db'))
+    .sort()
+    .reverse()
+    .map((filename) => {
+      const fullPath = path.resolve(backupDir, filename);
+      const stat = fs.statSync(fullPath);
+      return {
+        filename,
+        sizeBytes: stat.size,
+        createdAt: stat.mtime.toISOString(),
+      };
+    });
+}
+
+export function verifyDatabaseBackupFile(filename: string): {
+  valid: boolean;
+  filename: string;
+  sizeBytes: number;
+} {
+  if (serverConfig.sqliteDbPath === ':memory:') {
+    return { valid: true, filename: 'in-memory-snapshot', sizeBytes: 0 };
+  }
+  const cleanName = path.basename(filename);
+  const backupDir = getBackupDirectory();
+  const targetPath = path.resolve(backupDir, cleanName);
+  if (!targetPath.startsWith(backupDir + path.sep) || !fs.existsSync(targetPath)) {
+    throw new Error('Backup file not found.');
+  }
+  const stat = fs.statSync(targetPath);
+  const fd = fs.openSync(targetPath, 'r');
+  try {
+    const header = Buffer.alloc(16);
+    fs.readSync(fd, header, 0, 16, 0);
+    const valid = header.toString('utf8') === 'SQLite format 3\0' && stat.size > 0;
+    return { valid, filename: cleanName, sizeBytes: stat.size };
+  } finally {
+    fs.closeSync(fd);
+  }
 }
 
 export function createDatabaseBackup(): {
@@ -48,8 +160,8 @@ export function createDatabaseBackup(): {
     };
   }
   const db = getDb();
-  const backupDir = path.resolve(path.dirname(path.resolve(dbPath)), 'backups');
-  fs.mkdirSync(backupDir, { recursive: true });
+  const backupDir = getBackupDirectory();
+  fs.mkdirSync(backupDir, { recursive: true, mode: 0o700 });
   const stamp = createdAt.replace(/[:.]/g, '-');
   const filename = `manobshetu-backup-${stamp}.db`;
   const targetPath = path.resolve(backupDir, filename);
@@ -58,6 +170,8 @@ export function createDatabaseBackup(): {
   }
   const escaped = targetPath.replace(/'/g, "''");
   db.exec(`VACUUM INTO '${escaped}'`);
+  enforceBackupPermissions(backupDir, targetPath);
+  pruneOldBackups(backupDir);
   const stat = fs.statSync(targetPath);
   return {
     filename,
@@ -65,6 +179,31 @@ export function createDatabaseBackup(): {
     createdAt,
     mode: 'sqlite_file',
   };
+}
+
+export function ensureDailyDatabaseBackup(): boolean {
+  if (serverConfig.sqliteDbPath === ':memory:') return false;
+  try {
+    const todayPrefix = `manobshetu-backup-${new Date().toISOString().slice(0, 10)}`;
+    const existing = listDatabaseBackups();
+    if (existing.some((b) => b.filename.startsWith(todayPrefix))) {
+      return false;
+    }
+    createDatabaseBackup();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function startAutomatedBackupScheduler(): void {
+  if (serverConfig.sqliteDbPath === ':memory:') return;
+  ensureDailyDatabaseBackup();
+  if (backupSchedulerTimer) return;
+  backupSchedulerTimer = setInterval(() => {
+    ensureDailyDatabaseBackup();
+  }, 6 * 60 * 60 * 1000);
+  backupSchedulerTimer.unref();
 }
 
 export function resetDbForTests(db: DatabaseSync): void {
@@ -666,12 +805,69 @@ function ensureColumnExists(db: DatabaseSync, table: string, column: string, def
   }
 }
 
+const LEGACY_DEMO_EMAILS = [
+  'rahim@example.com',
+  'admin@smartzakat.org',
+  'vcoord@smartzakat.org',
+  'bcoord@smartzakat.org',
+  'mahmud@example.com',
+  'sadia@example.com',
+];
+
 function ensureSchemaMigrations(db: DatabaseSync): void {
   ensureColumnExists(db, 'donations', 'refunded_at', 'TEXT');
   ensureColumnExists(db, 'donations', 'refund_reason', 'TEXT');
   ensureColumnExists(db, 'donations', 'reconciled_at', 'TEXT');
   ensureColumnExists(db, 'donations', 'reconciled_by', 'INTEGER');
   ensureColumnExists(db, 'zakat_calculations', 'business_assets', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumnExists(db, 'otp_codes', 'attempts', 'INTEGER NOT NULL DEFAULT 0');
+}
+
+function ensureSoleAdminAccount(db: DatabaseSync): number {
+  const now = new Date().toISOString();
+  const envHash = resolveInitialAdminPasswordHash();
+  const existing = db
+    .prepare(`SELECT id, password_hash FROM users WHERE LOWER(email) = LOWER(?) LIMIT 1`)
+    .get(DEFAULT_ADMIN_EMAIL) as { id: number; password_hash: string } | undefined;
+
+  let adminId: number;
+  if (existing) {
+    adminId = Number(existing.id);
+    // Preserve existing password hash, lockouts, and status across restarts unless still unclaimed and env hash is provided
+    if (existing.password_hash === ADMIN_CLAIM_SENTINEL && envHash) {
+      db.prepare(
+        `UPDATE users
+         SET name = 'Manobshetu Admin',
+             role = 'admin',
+             status = 'active',
+             password_hash = ?,
+             failed_login_attempts = 0,
+             locked_until = NULL
+         WHERE id = ?`,
+      ).run(envHash, adminId);
+    } else {
+      db.prepare(`UPDATE users SET name = 'Manobshetu Admin', role = 'admin' WHERE id = ?`).run(
+        adminId,
+      );
+    }
+  } else {
+    const initialHash = envHash || ADMIN_CLAIM_SENTINEL;
+    const res = db
+      .prepare(
+        `INSERT INTO users (name, email, phone, password_hash, role, status, preferred_language, created_at)
+         VALUES ('Manobshetu Admin', ?, NULL, ?, 'admin', 'active', 'en', ?)`,
+      )
+      .run(DEFAULT_ADMIN_EMAIL, initialHash, now);
+    adminId = Number(res.lastInsertRowid);
+  }
+
+  for (const r of ['super_admin', 'volunteer_coordinator', 'blood_coordinator']) {
+    db.prepare(
+      `INSERT OR IGNORE INTO user_roles (user_id, role_name, granted_by, created_at) VALUES (?, ?, ?, ?)`,
+    ).run(adminId, r, adminId, now);
+  }
+
+  return adminId;
 }
 
 function seedInitialData(db: DatabaseSync): void {
@@ -679,320 +875,112 @@ function seedInitialData(db: DatabaseSync): void {
   if (existingUsers.cnt > 0) return;
 
   const now = new Date().toISOString();
-  const donorHash = bcrypt.hashSync('DonorPass123!', 10);
-  const adminHash = bcrypt.hashSync('AdminPass123!', 10);
+  ensureSoleAdminAccount(db);
 
+  // Seed System Config (Gold/Silver prices, Nisab basis, Ramadan calendar dates)
   db.prepare(
-    `INSERT INTO users (name, email, phone, password_hash, role, status, preferred_language, created_at)
-     VALUES (?, ?, ?, ?, ?, 'active', 'en', ?)`,
-  ).run('Rahim Ahmed', 'rahim@example.com', '+8801711000001', donorHash, 'donor', now);
-
-  db.prepare(
-    `INSERT INTO users (name, email, phone, password_hash, role, status, preferred_language, created_at)
-     VALUES (?, ?, ?, ?, ?, 'active', 'en', ?)`,
-  ).run('Nadia Karim (Admin)', 'admin@smartzakat.org', '+8801711000002', adminHash, 'admin', now);
-
-  // Seed System Config (Gold/Silver prices, Nisab basis, Ramadan 2027 dates)
-  db.prepare(
-    `INSERT INTO system_config (key, value, updated_at) VALUES (?, ?, ?)`,
+    `INSERT OR IGNORE INTO system_config (key, value, updated_at) VALUES (?, ?, ?)`,
   ).run('zakat_config', JSON.stringify(serverConfig.defaultZakatConfig), now);
 
-  // Seed 4 Recipients (SRS A-3: default 40%, 35%, 25%, 0%)
-  const insertRecipient = db.prepare(
-    `INSERT INTO recipients (name, name_bn, type, category, category_bn, default_percent, scholar_approved, is_active)
-     VALUES (?, ?, ?, ?, ?, ?, ?, 1)`,
-  );
-  insertRecipient.run('City Hospital', 'সিটি হাসপাতাল', 'hospital', 'Patient bills', 'রোগীর বিল', 40, 1);
-  insertRecipient.run('Mercy Medical Centre', 'মার্সি মেডিকেল সেন্টার', 'hospital', 'Surgeries', 'অস্ত্রোপচার', 35, 1);
-  insertRecipient.run('Care Foundation', 'কেয়ার ফাউন্ডেশন', 'charity', 'Charity - medicine', 'দাতব্য - ওষুধ', 25, 1);
-  insertRecipient.run('Orphan Aid Trust', 'অরফান এইড ট্রাস্ট', 'charity', 'Charity - food', 'দাতব্য - খাদ্য', 0, 1);
+  // Seed 4 Verified Recipients (SRS A-3: default 40%, 35%, 25%, 0%)
+  const existingRecipients = db.prepare('SELECT COUNT(*) as cnt FROM recipients').get() as { cnt: number };
+  if (existingRecipients.cnt === 0) {
+    const insertRecipient = db.prepare(
+      `INSERT INTO recipients (name, name_bn, type, category, category_bn, default_percent, scholar_approved, is_active)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 1)`,
+    );
+    insertRecipient.run('City Hospital', 'সিটি হাসপাতাল', 'hospital', 'Patient bills', 'রোগীর বিল', 40, 1);
+    insertRecipient.run('Mercy Medical Centre', 'মার্সি মেডিকেল সেন্টার', 'hospital', 'Surgeries', 'অস্ত্রোপচার', 35, 1);
+    insertRecipient.run('Care Foundation', 'কেয়ার ফাউন্ডেশন', 'charity', 'Charity - medicine', 'দাতব্য - ওষুধ', 25, 1);
+    insertRecipient.run('Orphan Aid Trust', 'অরফান এইড ট্রাস্ট', 'charity', 'Charity - food', 'দাতব্য - খাদ্য', 0, 1);
+  }
 
-  // Seed Verified Campaigns
-  const insertCampaign = db.prepare(
-    `INSERT INTO campaigns (recipient_id, title, title_bn, category, goal_bdt, raised_bdt, verified_partner, is_active, is_demo, image_url)
-     VALUES (?, ?, ?, ?, ?, ?, 1, 1, 1, ?)`,
-  );
-  insertCampaign.run(
-    2,
-    'Emergency Surgery Fund',
-    'জরুরি সার্জারি তহবিল',
-    'surgery',
-    100000,
-    72000,
-    '/src/assets/images/case_hospital_care_1794931514065.jpg',
-  );
-  insertCampaign.run(
-    1,
-    'Free Dialysis Centre',
-    'বিনামূল্যে ডায়ালাইসিস কেন্দ্র',
-    'dialysis',
-    100000,
-    45000,
-    '/src/assets/images/case_hospital_care_1794931514065.jpg',
-  );
-  insertCampaign.run(
-    3,
-    'Child Medicine Pack',
-    'শিশু চিকিৎসা ওষুধ প্যাক',
-    'medicine',
-    100000,
-    60000,
-    '/src/assets/images/campaign_medical_relief_1794931513564.jpg',
-  );
+  // Seed Verified Humanitarian Campaigns (starting at 0 raised for live launch)
+  const existingCampaigns = db.prepare('SELECT COUNT(*) as cnt FROM campaigns').get() as { cnt: number };
+  if (existingCampaigns.cnt === 0) {
+    const insertCampaign = db.prepare(
+      `INSERT INTO campaigns (recipient_id, title, title_bn, category, goal_bdt, raised_bdt, verified_partner, is_active, is_demo, image_url)
+       VALUES (?, ?, ?, ?, ?, 0, 1, 1, 0, ?)`,
+    );
+    insertCampaign.run(
+      2,
+      'Emergency Surgery Fund',
+      'জরুরি সার্জারি তহবিল',
+      'surgery',
+      100000,
+      '/src/assets/images/case_hospital_care_1794931514065.jpg',
+    );
+    insertCampaign.run(
+      1,
+      'Free Dialysis Centre',
+      'বিনামূল্যে ডায়ালাইসিস কেন্দ্র',
+      'dialysis',
+      100000,
+      '/src/assets/images/case_hospital_care_1794931514065.jpg',
+    );
+    insertCampaign.run(
+      3,
+      'Child Medicine Pack',
+      'শিশু চিকিৎসা ওষুধ প্যাক',
+      'medicine',
+      100000,
+      '/src/assets/images/campaign_medical_relief_1794931513564.jpg',
+    );
+  }
 
-  // Seed Hospital-Verified Patient Cases (3 active verified + 3 pending review for Admin Queue)
-  const insertCase = db.prepare(
-    `INSERT INTO patient_cases (
-       recipient_id, case_ref, title, title_bn, category, amount_needed_bdt, raised_bdt,
-       hospital_verified, anonymised_patient_id, bill_ref, summary, summary_bn,
-       verification_status, submitted_date_label, is_demo, image_url
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
-  );
-  insertCase.run(
-    1,
-    '#A-2291',
-    'Heart surgery',
-    'হৃদরোগের অস্ত্রোপচার',
-    'surgery',
-    90000,
-    58500,
-    1,
-    'P-***41',
-    'Bill #A-2291',
-    'Hospital-confirmed cardiac valve procedure for an eligible low-income patient.',
-    'অসহায় ও যোগ্য রোগীর জন্য হাসপাতাল কর্তৃক নিশ্চিতকৃত হৃদরোগের অস্ত্রোপচার।',
-    'verified',
-    '10 Nov 2026',
-    '/src/assets/images/case_hospital_care_1794931514065.jpg',
-  );
-  insertCase.run(
-    2,
-    '#B-1180',
-    'Dialysis, 3 months',
-    'ডায়ালাইসিস, ৩ মাস',
-    'dialysis',
-    36000,
-    10800,
-    1,
-    'P-***17',
-    'Bill #M-5530',
-    'Three-month renal dialysis cycle verified by Mercy Medical billing office.',
-    'মার্সি মেডিকেল বিলিং অফিস কর্তৃক যাচাইকৃত তিন মাসের ডায়ালাইসিস চিকিৎসা।',
-    'verified',
-    '12 Nov 2026',
-    '/src/assets/images/case_hospital_care_1794931514065.jpg',
-  );
-  insertCase.run(
-    3,
-    '#C-0742',
-    'Child cancer care',
-    'শিশু ক্যান্সার চিকিৎসা',
-    'medicine',
-    150000,
-    120000,
-    1,
-    'P-***88',
-    'Bill #C-0742',
-    'Essential pediatric oncology medication cycle verified by partner hospital.',
-    'অংশীদার হাসপাতাল কর্তৃক যাচাইকৃত শিশু ক্যান্সার চিকিৎসার প্রয়োজনীয় ওষুধ।',
-    'verified',
-    '14 Nov 2026',
-    '/src/assets/images/campaign_medical_relief_1794931513564.jpg',
-  );
-  insertCase.run(
-    1,
-    '#D-3012',
-    'Orthopedic trauma care',
-    'অর্থোপেডিক ট্রমা চিকিৎসা',
-    'surgery',
-    65000,
-    0,
-    0,
-    'P-***62',
-    'Bill #D-3012',
-    'Awaiting final hospital billing signature.',
-    'হাসপাতালের চূড়ান্ত স্বাক্ষরের অপেক্ষায়।',
-    'pending_review',
-    'Today',
-    '/src/assets/images/case_hospital_care_1794931514065.jpg',
-  );
-  insertCase.run(
-    2,
-    '#E-4109',
-    'Kidney dialysis support',
-    'কিডনি ডায়ালাইসিস সহায়তা',
-    'dialysis',
-    42000,
-    0,
-    0,
-    'P-***29',
-    'Bill #E-4109',
-    'Pending medical eligibility review.',
-    'চিকিৎসা যোগ্যতা পর্যালোচনার অপেক্ষায়।',
-    'pending_review',
-    'Yesterday',
-    '/src/assets/images/case_hospital_care_1794931514065.jpg',
-  );
-  insertCase.run(
-    3,
-    '#F-5281',
-    'Pediatric respiratory meds',
-    'শিশু শ্বাসযন্ত্রের ওষুধ',
-    'medicine',
-    28000,
-    0,
-    0,
-    'P-***93',
-    'Bill #F-5281',
-    'Awaiting partner clinic invoice check.',
-    'ক্লিনিক ইনভয়েস যাচাইয়ের অপেক্ষায়।',
-    'pending_review',
-    '15 Nov',
-    '/src/assets/images/campaign_medical_relief_1794931513564.jpg',
-  );
-
-  // Seed Rahim's saved calculation (BDT 530,000 zakatable - BDT 30,000 debts = BDT 500,000 net -> BDT 12,500 due)
-  const calcRes = db
-    .prepare(
-      `INSERT INTO zakat_calculations (
-        user_id, cash, gold_g, silver_g, investments, debts,
-        zakatable_wealth, net_wealth, zakat_due, nisab_basis, nisab_threshold,
-        held_full_lunar_year, created_at
-      ) VALUES (1, 410000, 0, 0, 120000, 30000, 530000, 500000, 12500, 'silver', 88792, 1, ?)`,
-    )
-    .run('2026-10-01T09:00:00Z');
-
-  // Seed Ramadan 2027 Plan for Rahim
-  const planRes = db
-    .prepare(
-      `INSERT INTO ramadan_plans (user_id, year, target_amount_bdt, planned_amount_bdt, saved_zakat_calculation_id, status, notes, updated_at)
-       VALUES (1, 2027, 50000, 22500, ?, 'active', 'Split across pre-Ramadan, mid-month, and final 10 nights.', ?)`,
-    )
-    .run(calcRes.lastInsertRowid, now);
-
-  db.prepare(
-    `INSERT INTO reminders (user_id, plan_id, label, channel, scheduled_at, status, consent, created_at)
-     VALUES (1, ?, 'Pre-Ramadan asset review reminder', 'email', '2027-02-01T09:00:00Z', 'active', 1, ?)`,
-  ).run(planRes.lastInsertRowid, now);
-
-  // Seed Rahim's 4 consistent historical demo donations totalling BDT 87,500 (resolving SRS D-2!)
-  // 12,500 (Zakat, 04 Oct 2026) + 25,000 (Donation, 12 Mar 2026) + 45,000 (Zakat, 10 Mar 2025) + 5,000 (Zakat, 02 Mar 2024) = 87,500
-  const insertDonation = db.prepare(
-    `INSERT INTO donations (
-       user_id, date, type, amount_bdt, anonymous, recurring, payment_method, status,
-       provider_reference, idempotency_key, is_sandbox, is_demo, plan_id, summary_label,
-       people_helped_estimate, created_at
-     ) VALUES (1, ?, ?, ?, 0, 0, ?, 'succeeded', ?, ?, 1, 1, ?, ?, ?, ?)`,
-  );
-
-  const d1 = insertDonation.run(
-    '2026-10-04T10:30:00Z',
-    'zakat',
-    12500,
-    'bkash',
-    'BK-DEMO-10482',
-    'seed-zk-10482',
-    null,
-    '3 recipients',
-    14,
-    '2026-10-04T10:30:00Z',
-  );
-  db.prepare(
-    `INSERT INTO allocations (donation_id, recipient_id, case_id, campaign_id, bill_or_campaign_ref, anonymised_patient_id, amount_bdt, percent)
-     VALUES (?, 1, 1, NULL, 'City Hospital - Bill #A-2291 (Heart surgery)', 'P-***41', 5000, 40)`,
-  ).run(d1.lastInsertRowid);
-  db.prepare(
-    `INSERT INTO allocations (donation_id, recipient_id, case_id, campaign_id, bill_or_campaign_ref, anonymised_patient_id, amount_bdt, percent)
-     VALUES (?, 2, 2, NULL, 'Mercy Medical - Bill #M-5530 (Dialysis)', 'P-***17', 4375, 35)`,
-  ).run(d1.lastInsertRowid);
-  db.prepare(
-    `INSERT INTO allocations (donation_id, recipient_id, case_id, campaign_id, bill_or_campaign_ref, anonymised_patient_id, amount_bdt, percent)
-     VALUES (?, 3, NULL, 3, 'Care Foundation - Medicine pack (12 patients)', NULL, 3125, 25)`,
-  ).run(d1.lastInsertRowid);
-  db.prepare(
-    `INSERT INTO receipts (donation_id, receipt_ref, issued_at, verification_token, scholar_eligibility_note)
-     VALUES (?, 'ZK-10482', '2026-10-04T10:30:05Z', 'verify-zk-10482-demo', 'Scholar-reviewed Zakat distribution paid directly to verified providers.')`,
-  ).run(d1.lastInsertRowid);
-
-  const d2 = insertDonation.run(
-    '2026-03-12T14:15:00Z',
-    'donation',
-    25000,
-    'card',
-    'CD-DEMO-10319',
-    'seed-dn-10319',
-    null,
-    'Free Dialysis Centre',
-    10,
-    '2026-03-12T14:15:00Z',
-  );
-  db.prepare(
-    `INSERT INTO allocations (donation_id, recipient_id, case_id, campaign_id, bill_or_campaign_ref, anonymised_patient_id, amount_bdt, percent)
-     VALUES (?, 1, NULL, 2, 'Free Dialysis Centre (Campaign)', NULL, 25000, 100)`,
-  ).run(d2.lastInsertRowid);
-  db.prepare(
-    `INSERT INTO receipts (donation_id, receipt_ref, issued_at, verification_token, scholar_eligibility_note)
-     VALUES (?, 'DN-10319', '2026-03-12T14:15:05Z', 'verify-dn-10319-demo', NULL)`,
-  ).run(d2.lastInsertRowid);
-
-  const d3 = insertDonation.run(
-    '2025-03-10T11:00:00Z',
-    'zakat',
-    45000,
-    'bank_transfer',
-    'BT-DEMO-09114',
-    'seed-zk-09114',
-    null,
-    'Care Foundation',
-    16,
-    '2025-03-10T11:00:00Z',
-  );
-  db.prepare(
-    `INSERT INTO allocations (donation_id, recipient_id, case_id, campaign_id, bill_or_campaign_ref, anonymised_patient_id, amount_bdt, percent)
-     VALUES (?, 3, NULL, 3, 'Care Foundation - Pediatric Oncology Medicine', NULL, 45000, 100)`,
-  ).run(d3.lastInsertRowid);
-  db.prepare(
-    `INSERT INTO receipts (donation_id, receipt_ref, issued_at, verification_token, scholar_eligibility_note)
-     VALUES (?, 'ZK-09114', '2025-03-10T11:00:05Z', 'verify-zk-09114-demo', 'Scholar-reviewed Zakat distribution paid directly to verified providers.')`,
-  ).run(d3.lastInsertRowid);
-
-  const d4 = insertDonation.run(
-    '2024-03-02T09:45:00Z',
-    'zakat',
-    5000,
-    'nagad',
-    'NG-DEMO-07801',
-    'seed-zk-07801',
-    null,
-    'City Hospital',
-    3,
-    '2024-03-02T09:45:00Z',
-  );
-  db.prepare(
-    `INSERT INTO allocations (donation_id, recipient_id, case_id, campaign_id, bill_or_campaign_ref, anonymised_patient_id, amount_bdt, percent)
-     VALUES (?, 1, 1, NULL, 'City Hospital - Cardiac Care Support', 'P-***12', 5000, 100)`,
-  ).run(d4.lastInsertRowid);
-  db.prepare(
-    `INSERT INTO receipts (donation_id, receipt_ref, issued_at, verification_token, scholar_eligibility_note)
-     VALUES (?, 'ZK-07801', '2024-03-02T09:45:05Z', 'verify-zk-07801-demo', 'Scholar-reviewed Zakat distribution paid directly to verified providers.')`,
-  ).run(d4.lastInsertRowid);
-
-  // Seed Auto-Pay Plan for Rahim (Ramadan 2027)
-  db.prepare(
-    `INSERT INTO auto_pay_plans (
-       user_id, title, amount_bdt, schedule, method, next_run_at, notice_sent_at,
-       failed_attempts, max_retries, status, allocations_json, created_at
-     ) VALUES (1, 'Ramadan 2027', 12500, 'ramadan_yearly', 'bkash', '2027-02-08T09:00:00Z', NULL, 0, 3, 'active', ?, ?)`,
-  ).run(
-    JSON.stringify([
-      { recipientId: 1, percent: 40 },
-      { recipientId: 2, percent: 35 },
-      { recipientId: 3, percent: 25 },
-    ]),
-    now,
-  );
-
-  // Scholar-approved AI knowledge items are seeded via ensureApprovedKnowledgeItems(db)
+  // Seed Verified Active Hospital Patient Cases (starting at 0 raised for live launch)
+  const existingCases = db.prepare('SELECT COUNT(*) as cnt FROM patient_cases').get() as { cnt: number };
+  if (existingCases.cnt === 0) {
+    const insertCase = db.prepare(
+      `INSERT INTO patient_cases (
+         recipient_id, case_ref, title, title_bn, category, amount_needed_bdt, raised_bdt,
+         hospital_verified, anonymised_patient_id, bill_ref, summary, summary_bn,
+         verification_status, submitted_date_label, is_demo, image_url
+       ) VALUES (?, ?, ?, ?, ?, ?, 0, 1, ?, ?, ?, ?, 'verified', ?, 0, ?)`,
+    );
+    insertCase.run(
+      1,
+      '#A-2291',
+      'Heart surgery',
+      'হৃদরোগের অস্ত্রোপচার',
+      'surgery',
+      90000,
+      'P-***41',
+      'Bill #A-2291',
+      'Hospital-confirmed cardiac valve procedure for an eligible low-income patient.',
+      'অসহায় ও যোগ্য রোগীর জন্য হাসপাতাল কর্তৃক নিশ্চিতকৃত হৃদরোগের অস্ত্রোপচার।',
+      'Verified Case',
+      '/src/assets/images/case_hospital_care_1794931514065.jpg',
+    );
+    insertCase.run(
+      2,
+      '#B-1180',
+      'Dialysis, 3 months',
+      'ডায়ালাইসিস, ৩ মাস',
+      'dialysis',
+      36000,
+      'P-***17',
+      'Bill #M-5530',
+      'Three-month renal dialysis cycle verified by Mercy Medical billing office.',
+      'মার্সি মেডিকেল বিলিং অফিস কর্তৃক যাচাইকৃত তিন মাসের ডায়ালাইসিস চিকিৎসা।',
+      'Verified Case',
+      '/src/assets/images/case_hospital_care_1794931514065.jpg',
+    );
+    insertCase.run(
+      3,
+      '#C-0742',
+      'Child cancer care',
+      'শিশু ক্যান্সার চিকিৎসা',
+      'medicine',
+      150000,
+      'P-***88',
+      'Bill #C-0742',
+      'Essential pediatric oncology medication cycle verified by partner hospital.',
+      'অংশীদার হাসপাতাল কর্তৃক যাচাইকৃত শিশু ক্যান্সার চিকিৎসার প্রয়োজনীয় ওষুধ।',
+      'Verified Case',
+      '/src/assets/images/campaign_medical_relief_1794931513564.jpg',
+    );
+  }
 }
 
 const APPROVED_KB_SEEDS: Array<{
@@ -1124,130 +1112,13 @@ function ensureApprovedKnowledgeItems(db: DatabaseSync): void {
 
 function ensureCommunityModulesSeeded(db: DatabaseSync): void {
   const now = new Date().toISOString();
+  const adminId = ensureSoleAdminAccount(db);
 
-  // Ensure Super Admin role & coordinator demo accounts exist idempotently
-  const adminUser = db
-    .prepare(`SELECT id FROM users WHERE email = 'admin@smartzakat.org' LIMIT 1`)
-    .get() as { id: number } | undefined;
-
-  if (adminUser) {
-    for (const r of ['super_admin', 'volunteer_coordinator', 'blood_coordinator']) {
-      db.prepare(
-        `INSERT OR IGNORE INTO user_roles (user_id, role_name, granted_by, created_at) VALUES (?, ?, ?, ?)`,
-      ).run(adminUser.id, r, adminUser.id, now);
-    }
-  }
-
-  const ensureDemoUser = (
-    name: string,
-    email: string,
-    phone: string,
-    password: string,
-    role: string,
-    extraRoles: string[],
-  ): number => {
-    const existing = db.prepare(`SELECT id FROM users WHERE email = ? LIMIT 1`).get(email) as
-      | { id: number }
-      | undefined;
-    let uid: number;
-    if (existing) {
-      uid = Number(existing.id);
-    } else {
-      const hash = bcrypt.hashSync(password, 10);
-      const res = db
-        .prepare(
-          `INSERT INTO users (name, email, phone, password_hash, role, status, preferred_language, created_at)
-           VALUES (?, ?, ?, ?, ?, 'active', 'en', ?)`,
-        )
-        .run(name, email, phone, hash, role, now);
-      uid = Number(res.lastInsertRowid);
-    }
-    for (const r of extraRoles) {
-      db.prepare(
-        `INSERT OR IGNORE INTO user_roles (user_id, role_name, granted_by, created_at) VALUES (?, ?, ?, ?)`,
-      ).run(uid, r, adminUser?.id ?? uid, now);
-    }
-    return uid;
-  };
-
-  // Seed Volunteer Coordinator & Blood Coordinator demo accounts
-  const vCoordId = ensureDemoUser(
-    'Tanvir Hasan (Volunteer Coordinator)',
-    'vcoord@smartzakat.org',
-    '+8801711000010',
-    'CoordPass123!',
-    'volunteer_coordinator',
-    ['volunteer_coordinator'],
-  );
-  const bCoordId = ensureDemoUser(
-    'Dr. Farhana Rahman (Blood Coordinator)',
-    'bcoord@smartzakat.org',
-    '+8801711000011',
-    'CoordPass123!',
-    'blood_coordinator',
-    ['blood_coordinator'],
-  );
-
-  // Seed two community member accounts so Donor Search & Volunteer directory have realistic records
-  const member1Id = ensureDemoUser(
-    'Mahmudul Islam',
-    'mahmud@example.com',
-    '+8801711000021',
-    'DonorPass123!',
-    'donor',
-    ['volunteer', 'blood_donor'],
-  );
-  const member2Id = ensureDemoUser(
-    'Sadia Afrin',
-    'sadia@example.com',
-    '+8801711000022',
-    'DonorPass123!',
-    'donor',
-    ['blood_donor'],
-  );
-
-  const rahim = db
-    .prepare(`SELECT id FROM users WHERE email = 'rahim@example.com' LIMIT 1`)
-    .get() as { id: number } | undefined;
-
-  // Seed initial Volunteer Profiles & Opportunities only if empty
+  // Seed upcoming public Volunteer Opportunities only if empty (no pre-seeded demo volunteers or blood donors)
   const oppCount = db.prepare(`SELECT COUNT(*) as cnt FROM volunteer_opportunities`).get() as {
     cnt: number;
   };
   if (oppCount.cnt === 0) {
-    const creatorId = adminUser?.id ?? vCoordId;
-
-    // Seed verified volunteer profile for Rahim (can also participate right away) & Mahmudul
-    if (rahim) {
-      db.prepare(
-        `INSERT OR IGNORE INTO volunteer_profiles (
-          user_id, volunteer_code, full_name, phone, email, district, working_area,
-          skills, interests, available_days, available_times, emergency_contact, intro,
-          status, verified_by, verified_at, created_at, updated_at
-        ) VALUES (?, 'VOL-1001', 'Rahim Ahmed', '+8801711000001', 'rahim@example.com', 'Dhaka', 'Mirpur & Dhanmondi',
-          'Logistics, First Aid, Community Outreach', 'Food Distribution, Medical Camp, Blood Donation Campaign',
-          'Friday, Saturday', '09:00 AM - 05:00 PM', '+8801711999001 (Brother)',
-          'Active community volunteer helping coordinate local food and medical drives in Dhaka.',
-          'approved', ?, ?, ?, ?)`,
-      ).run(rahim.id, creatorId, now, now, now);
-      db.prepare(
-        `INSERT OR IGNORE INTO user_roles (user_id, role_name, granted_by, created_at) VALUES (?, 'volunteer', ?, ?)`,
-      ).run(rahim.id, creatorId, now);
-    }
-
-    db.prepare(
-      `INSERT OR IGNORE INTO volunteer_profiles (
-        user_id, volunteer_code, full_name, phone, email, district, working_area,
-        skills, interests, available_days, available_times, emergency_contact, intro,
-        status, verified_by, verified_at, created_at, updated_at
-      ) VALUES (?, 'VOL-1002', 'Mahmudul Islam', '+8801711000021', 'mahmud@example.com', 'Dhaka', 'Uttara & Mirpur',
-        'Event Registration, Data Entry, Crowd Coordination', 'Blood Donation Campaign, Disaster Relief',
-        'Friday, Saturday, Wednesday', '10:00 AM - 06:00 PM', '+8801711999021',
-        'Experienced university blood club coordinator.',
-        'pending_verification', NULL, NULL, ?, ?)`,
-    ).run(member1Id, now, now);
-
-    // Seed 3 realistic Volunteer Opportunities including an integrated Blood Donation Camp
     const insertOpp = db.prepare(
       `INSERT INTO volunteer_opportunities (
         title, description, category, location, district, area,
@@ -1258,7 +1129,7 @@ function ensureCommunityModulesSeeded(db: DatabaseSync): void {
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
 
-    const opp1 = insertOpp.run(
+    insertOpp.run(
       'Dhaka Community Food Distribution Program',
       'Pack and distribute monthly nutrition kits to 250 low-income families across Mirpur and Mohammadpur with structured team coordination.',
       'Food Distribution',
@@ -1273,9 +1144,9 @@ function ensureCommunityModulesSeeded(db: DatabaseSync): void {
       'Verified volunteers aged 18+ able to assist on-site.',
       '2026-12-15',
       'Check in beneficiaries, pack dry food kits, guide distribution queues, and maintain kit inventory.',
-      'Tanvir Hasan',
-      '+8801711000010',
-      'vcoord@smartzakat.org',
+      'Manobshetu Coordinator',
+      '+8801700000000',
+      DEFAULT_ADMIN_EMAIL,
       JSON.stringify(['Morning Shift (08:30 - 11:30)', 'Midday Shift (11:30 - 14:30)']),
       JSON.stringify([
         { teamName: 'Registration Team', requiredCount: 4 },
@@ -1285,7 +1156,7 @@ function ensureCommunityModulesSeeded(db: DatabaseSync): void {
       ]),
       'published',
       0,
-      creatorId,
+      adminId,
       now,
       now,
     );
@@ -1305,9 +1176,9 @@ function ensureCommunityModulesSeeded(db: DatabaseSync): void {
       'Approved volunteers with communication or medical support interest.',
       '2026-12-20',
       'Guide blood donors through check-in, refreshment station, and hospital screening desk.',
-      'Dr. Farhana Rahman',
-      '+8801711000011',
-      'bcoord@smartzakat.org',
+      'Manobshetu Coordinator',
+      '+8801700000000',
+      DEFAULT_ADMIN_EMAIL,
       JSON.stringify(['Shift A (09:00 - 12:30)', 'Shift B (12:30 - 16:00)']),
       JSON.stringify([
         { teamName: 'Donor Welcome Desk', requiredCount: 5 },
@@ -1316,7 +1187,7 @@ function ensureCommunityModulesSeeded(db: DatabaseSync): void {
       ]),
       'published',
       1,
-      creatorId,
+      adminId,
       now,
       now,
     );
@@ -1336,9 +1207,9 @@ function ensureCommunityModulesSeeded(db: DatabaseSync): void {
       'Approved volunteers in Sylhet division.',
       '2026-12-24',
       'Organize patient tokens, assist elderly visitors, and help log prescription handouts.',
-      'Tanvir Hasan',
-      '+8801711000010',
-      'vcoord@smartzakat.org',
+      'Manobshetu Coordinator',
+      '+8801700000000',
+      DEFAULT_ADMIN_EMAIL,
       JSON.stringify(['Full Day (09:00 - 15:00)']),
       JSON.stringify([
         { teamName: 'Token & Intake Desk', requiredCount: 4 },
@@ -1347,146 +1218,16 @@ function ensureCommunityModulesSeeded(db: DatabaseSync): void {
       ]),
       'published',
       0,
-      creatorId,
+      adminId,
       now,
       now,
     );
-
-    // Seed one active assignment for Rahim on Opp 1 so My Assignments & Attendance are immediately visible
-    if (rahim) {
-      const vol = db
-        .prepare(`SELECT id FROM volunteer_profiles WHERE user_id = ? LIMIT 1`)
-        .get(rahim.id) as { id: number } | undefined;
-      if (vol) {
-        const appRes = db
-          .prepare(
-            `INSERT INTO volunteer_applications (
-              opportunity_id, volunteer_id, user_id, message, selected_shift, status, reviewed_by, reviewed_at, created_at, updated_at
-            ) VALUES (?, ?, ?, 'Happy to support the morning registration desk.', 'Morning Shift (08:30 - 11:30)', 'assigned', ?, ?, ?, ?)`,
-          )
-          .run(opp1.lastInsertRowid, vol.id, rahim.id, creatorId, now, now, now);
-
-        const assignRes = db
-          .prepare(
-            `INSERT INTO volunteer_assignments (
-              opportunity_id, application_id, volunteer_id, user_id, team_name, role_notes, assigned_by, created_at
-            ) VALUES (?, ?, ?, ?, 'Registration Team', 'Lead beneficiary check-in counter A.', ?, ?)`,
-          )
-          .run(opp1.lastInsertRowid, appRes.lastInsertRowid, vol.id, rahim.id, creatorId, now);
-
-        db.prepare(
-          `INSERT INTO volunteer_attendance (
-            assignment_id, opportunity_id, volunteer_id, user_id, attendance_status, review_status, updated_at
-          ) VALUES (?, ?, ?, ?, 'scheduled', 'not_submitted', ?)`,
-        ).run(assignRes.lastInsertRowid, opp1.lastInsertRowid, vol.id, rahim.id, now);
-      }
-    }
-  }
-
-  // Seed initial Blood Donors & Blood Requests only if empty
-  const donorCount = db.prepare(`SELECT COUNT(*) as cnt FROM donor_profiles`).get() as {
-    cnt: number;
-  };
-  if (donorCount.cnt === 0) {
-    const verifierId = adminUser?.id ?? bCoordId;
-
-    const d1 = db
-      .prepare(
-        `INSERT INTO donor_profiles (
-          user_id, donor_code, full_name, phone, email, blood_group, division, district, upazila, area,
-          last_donation_date, availability_status, verification_status, allow_requests, notify_in_app,
-          emergency_contact, verified_by, verified_at, created_at, updated_at
-        ) VALUES (?, 'BDN-1001', 'Mahmudul Islam', '+8801711000021', 'mahmud@example.com', 'B+', 'Dhaka', 'Dhaka', 'Mirpur', 'Mirpur 10',
-          '2026-06-15', 'available', 'verified', 1, 1, '+8801711999021', ?, ?, ?, ?)`,
-      )
-      .run(member1Id, verifierId, now, now, now);
-
-    db.prepare(
-      `INSERT INTO donor_profiles (
-        user_id, donor_code, full_name, phone, email, blood_group, division, district, upazila, area,
-        last_donation_date, availability_status, verification_status, allow_requests, notify_in_app,
-        emergency_contact, verified_by, verified_at, created_at, updated_at
-      ) VALUES (?, 'BDN-1002', 'Sadia Afrin', '+8801711000022', 'sadia@example.com', 'O+', 'Dhaka', 'Dhaka', 'Dhanmondi', 'Dhanmondi 27',
-        '2026-05-10', 'available', 'verified', 1, 1, '+8801711999022', ?, ?, ?, ?)`,
-    ).run(member2Id, verifierId, now, now, now);
-
-    if (rahim) {
-      const dRahim = db
-        .prepare(
-          `INSERT INTO donor_profiles (
-            user_id, donor_code, full_name, phone, email, blood_group, division, district, upazila, area,
-            last_donation_date, availability_status, verification_status, allow_requests, notify_in_app,
-            emergency_contact, verified_by, verified_at, created_at, updated_at
-          ) VALUES (?, 'BDN-1003', 'Rahim Ahmed', '+8801711000001', 'rahim@example.com', 'B+', 'Dhaka', 'Dhaka', 'Mirpur', 'Mirpur 12',
-            '2026-04-20', 'available', 'verified', 1, 1, '+8801711999001', ?, ?, ?, ?)`,
-        )
-        .run(rahim.id, verifierId, now, now, now);
-
-      db.prepare(
-        `INSERT OR IGNORE INTO user_roles (user_id, role_name, granted_by, created_at) VALUES (?, 'blood_donor', ?, ?)`,
-      ).run(rahim.id, verifierId, now);
-
-      // Seed 1 historical verified donation for Rahim
-      db.prepare(
-        `INSERT INTO donation_records (
-          donor_id, blood_request_id, donation_date, blood_group, hospital_location, units,
-          verified_status, verified_by, notes, created_at, updated_at
-        ) VALUES (?, NULL, '2026-04-20', 'B+', 'Dhaka Medical College Hospital', 1, 'verified', ?, 'Verified whole blood donation.', ?, ?)`,
-      ).run(dRahim.lastInsertRowid, verifierId, now, now);
-
-      // Seed 1 active approved Blood Request (BR-1001) & 1 pending review request
-      const req1 = db
-        .prepare(
-          `INSERT INTO blood_requests (
-            request_code, requester_user_id, blood_group, units_needed, units_confirmed,
-            patient_name, hospital_name, hospital_address, district, required_date, required_time,
-            contact_name, contact_phone, urgency, notes, status, reviewed_by, reviewed_at, created_at, updated_at
-          ) VALUES ('BR-1001', ?, 'B+', 3, 1, 'Anwar Hossain', 'Dhaka Medical College Hospital',
-            'Secretariat Road, Ramna, Dhaka', 'Dhaka', '2026-11-25', '11:00',
-            'Kamrul Hasan', '+8801812000101', 'emergency', 'Scheduled cardiac surgery — please bring NID for hospital blood bank screening.',
-            'partially_fulfilled', ?, ?, ?, ?)`,
-        )
-        .run(member2Id, verifierId, now, now, now);
-
-      // Contact Rahim & Mahmudul for BR-1001 so Rahim sees a real incoming request in Donor Dashboard!
-      db.prepare(
-        `INSERT INTO donor_contact_requests (
-          blood_request_id, donor_id, requested_by_user_id, requester_note, status, consent_granted, created_at
-        ) VALUES (?, ?, ?, 'Urgent B+ match needed at DMCH Blood Bank.', 'pending', 0, ?)`,
-      ).run(req1.lastInsertRowid, dRahim.lastInsertRowid, verifierId, now);
-
-      const cr2 = db
-        .prepare(
-          `INSERT INTO donor_contact_requests (
-            blood_request_id, donor_id, requested_by_user_id, requester_note, status, consent_granted, consent_at, donor_response_note, responded_at, created_at
-          ) VALUES (?, ?, ?, 'Urgent B+ match needed at DMCH Blood Bank.', 'accepted', 1, ?, 'I can reach DMCH by 10:30 AM.', ?, ?)`,
-        )
-        .run(req1.lastInsertRowid, d1.lastInsertRowid, verifierId, now, now, now);
-
-      db.prepare(
-        `INSERT INTO donor_consents (donor_id, blood_request_id, contact_request_id, consent_given, granted_at)
-         VALUES (?, ?, ?, 1, ?)`,
-      ).run(d1.lastInsertRowid, req1.lastInsertRowid, cr2.lastInsertRowid, now);
-
-      db.prepare(
-        `INSERT INTO notifications (user_id, category, title, message, link_path, channel, status, created_at)
-         VALUES (?, 'blood', 'New matching blood request (BR-1001)', 'Urgent B+ blood needed (3 units) at Dhaka Medical College Hospital. Review and respond in your Donor Dashboard.', '/blood?tab=donor', 'in_app', 'unread', ?)`,
-      ).run(rahim.id, now);
-
-      db.prepare(
-        `INSERT INTO notifications (user_id, category, title, message, link_path, channel, status, created_at)
-         VALUES (?, 'volunteer', 'Volunteer assignment confirmed', 'You are assigned to the Registration Team for Dhaka Community Food Distribution Program on 2026-12-18.', '/volunteers?tab=dashboard', 'in_app', 'unread', ?)`,
-      ).run(rahim.id, now);
-    }
   }
 }
 
 function ensureOperationsModulesSeeded(db: DatabaseSync): void {
   const now = new Date().toISOString();
-  const admin = db.prepare(`SELECT id FROM users WHERE role = 'admin' ORDER BY id ASC LIMIT 1`).get() as
-    | { id: number }
-    | undefined;
-  const adminId = admin?.id ?? 1;
+  const adminId = ensureSoleAdminAccount(db);
 
   // 1. Seed 14 official Volunteer Categories
   const existingCats = db.prepare(`SELECT COUNT(*) as cnt FROM volunteer_categories`).get() as { cnt: number };
@@ -1516,34 +1257,21 @@ function ensureOperationsModulesSeeded(db: DatabaseSync): void {
     });
   }
 
-  // 2. Seed initial Volunteer Teams & assign approved volunteers
+  // 2. Seed initial Volunteer Teams (unassigned until real volunteers join)
   const existingTeams = db.prepare(`SELECT COUNT(*) as cnt FROM volunteer_teams`).get() as { cnt: number };
   if (existingTeams.cnt === 0) {
-    const rahimVol = db
-      .prepare(`SELECT id FROM volunteer_profiles WHERE status = 'approved' ORDER BY id ASC LIMIT 1`)
-      .get() as { id: number } | undefined;
-
-    const t1 = db
-      .prepare(
-        `INSERT INTO volunteer_teams (name, description, objective, leader_volunteer_id, coordinator_user_id, is_active, created_at, updated_at)
-         VALUES ('Dhaka Relief & Food Logistics Team', 'Rapid field distribution and household parcel packing across Dhaka North and South.', 'Deliver verified monthly food and Zakat parcels with dignified beneficiary check-in.', ?, ?, 1, ?, ?)`,
-      )
-      .run(rahimVol?.id ?? null, adminId, now, now);
+    db.prepare(
+      `INSERT INTO volunteer_teams (name, description, objective, leader_volunteer_id, coordinator_user_id, is_active, created_at, updated_at)
+       VALUES ('Dhaka Relief & Food Logistics Team', 'Rapid field distribution and household parcel packing across Dhaka North and South.', 'Deliver verified monthly food and Zakat parcels with dignified beneficiary check-in.', NULL, ?, 1, ?, ?)`,
+    ).run(adminId, now, now);
 
     db.prepare(
       `INSERT INTO volunteer_teams (name, description, objective, leader_volunteer_id, coordinator_user_id, is_active, created_at, updated_at)
        VALUES ('Emergency Blood & Hospital Desk Team', 'Supports verified hospital blood camps, donor reception, and emergency logistics.', 'Assist hospital coordinators during scheduled camps and urgent blood requests.', NULL, ?, 1, ?, ?)`,
     ).run(adminId, now, now);
-
-    if (rahimVol) {
-      db.prepare(
-        `INSERT OR IGNORE INTO volunteer_team_members (team_id, volunteer_id, role_title, joined_at)
-         VALUES (?, ?, 'Team Leader', ?)`,
-      ).run(t1.lastInsertRowid, rahimVol.id, now);
-    }
   }
 
-  // 3. Seed Verified Hospital & Blood Bank Directory (real Bangladesh reference hospitals — no fabricated live inventory)
+  // 3. Seed Verified Hospital & Blood Bank Directory (real Bangladesh reference hospitals)
   const existingHospitals = db.prepare(`SELECT COUNT(*) as cnt FROM hospitals`).get() as { cnt: number };
   if (existingHospitals.cnt === 0) {
     const hospitals = [
@@ -1575,91 +1303,194 @@ function ensureOperationsModulesSeeded(db: DatabaseSync): void {
         camp_date, start_time, end_time, registration_deadline, available_slots,
         contact_phone, eligibility_guidance, status, created_by, created_at, updated_at
       ) VALUES
-        ('CMP-1001', 'Dhaka Winter Voluntary Blood Donation Camp', 'Organized voluntary blood donation drive in partnership with licensed hospital transfusion staff. Light refreshments and medical screening provided on-site.', 'Manobshetu Blood Network', 'Dhanmondi Community Hall, Road 27, Dhaka', 'Dhaka', 'Dhaka', '2026-12-12', '09:30', '16:00', '2026-12-11', 60, '+8801711000012', 'Must be 18–60 years old, weight ≥ 50kg, and cleared by on-site medical staff.', 'published', ?, ?, ?),
-        ('CMP-1002', 'Chattogram University & Community Blood Drive', 'Campus and neighborhood voluntary donor camp supporting regional thalassemia and emergency trauma wards.', 'Manobshetu Chattogram Volunteers', 'Panchlaish Community Centre, Chattogram', 'Chattogram', 'Chattogram', '2026-12-22', '10:00', '16:30', '2026-12-21', 45, '+8801711000012', 'Final donor screening, hemoglobin check, and interval clearance performed by clinical team.', 'published', ?, ?, ?)`,
+        ('CMP-1001', 'Dhaka Winter Voluntary Blood Donation Camp', 'Organized voluntary blood donation drive in partnership with licensed hospital transfusion staff. Light refreshments and medical screening provided on-site.', 'Manobshetu Blood Network', 'Dhanmondi Community Hall, Road 27, Dhaka', 'Dhaka', 'Dhaka', '2026-12-12', '09:30', '16:00', '2026-12-11', 60, '+8801700000000', 'Must be 18–60 years old, weight ≥ 50kg, and cleared by on-site medical staff.', 'published', ?, ?, ?),
+        ('CMP-1002', 'Chattogram University & Community Blood Drive', 'Campus and neighborhood voluntary donor camp supporting regional thalassemia and emergency trauma wards.', 'Manobshetu Chattogram Volunteers', 'Panchlaish Community Centre, Chattogram', 'Chattogram', 'Chattogram', '2026-12-22', '10:00', '16:30', '2026-12-21', 45, '+8801700000000', 'Final donor screening, hemoglobin check, and interval clearance performed by clinical team.', 'published', ?, ?, ?)`,
     ).run(adminId, now, now, adminId, now, now);
   }
+}
 
-  // 5. Ensure at least 1 verified attendance record + verified certificate for VOL-1001 (only if none exist)
-  const existingCerts = db.prepare(`SELECT COUNT(*) as cnt FROM volunteer_certificates`).get() as { cnt: number };
-  if (existingCerts.cnt === 0) {
-    const rahimVol = db
-      .prepare(`SELECT id, user_id FROM volunteer_profiles WHERE volunteer_code = 'VOL-1001' LIMIT 1`)
-      .get() as { id: number; user_id: number } | undefined;
-    const firstOpp = db
-      .prepare(`SELECT id, title FROM volunteer_opportunities ORDER BY id ASC LIMIT 1`)
-      .get() as { id: number; title: string } | undefined;
+function cleanupLegacyDemoAndEnsureAdmin(db: DatabaseSync): void {
+  const adminId = ensureSoleAdminAccount(db);
 
-    if (rahimVol && firstOpp) {
-      // Check if an attendance row for Rahim already exists with approved hours
-      const approvedRow = db
-        .prepare(
-          `SELECT COALESCE(SUM(approved_hours), 0) as hrs FROM volunteer_attendance WHERE volunteer_id = ? AND review_status = 'approved'`,
-        )
-        .get(rahimVol.id) as { hrs: number };
+  // Identify legacy demo accounts and any legacy non-donor staff accounts other than DEFAULT_ADMIN_EMAIL
+  const placeholders = LEGACY_DEMO_EMAILS.map(() => '?').join(', ');
+  const legacyRows = db
+    .prepare(
+      `SELECT id FROM users
+       WHERE LOWER(email) IN (${placeholders})
+          OR (role != 'donor' AND LOWER(email) != LOWER(?))`,
+    )
+    .all(...LEGACY_DEMO_EMAILS, DEFAULT_ADMIN_EMAIL) as { id: number }[];
+  const legacyUserIds = legacyRows.map((r) => Number(r.id)).filter((id) => id !== adminId);
 
-      let verifiedHrs = Number(approvedRow.hrs || 0);
-      if (verifiedHrs <= 0) {
-        // Check if Rahim has an assignment we can leave upcoming, and create a completed historical verified opportunity/record if needed
-        const histOpp = db
-          .prepare(`SELECT id FROM volunteer_opportunities WHERE title = 'Mirpur Emergency Relief Distribution' LIMIT 1`)
-          .get() as { id: number } | undefined;
+  const tx = () => {
+    // 1. Clean up demo certificates, attendance, applications, teams, and historical demo opportunity
+    db.prepare(
+      `DELETE FROM volunteer_certificates
+       WHERE certificate_code = 'CERT-2026-1001'
+          OR volunteer_id IN (SELECT id FROM volunteer_profiles WHERE volunteer_code IN ('VOL-1001', 'VOL-1002'))`,
+    ).run();
 
-        let histOppId = histOpp?.id;
-        if (!histOppId) {
-          const insOpp = db
-            .prepare(
-              `INSERT INTO volunteer_opportunities (
-                title, description, category, location, district, area, event_date, start_time, end_time,
-                required_volunteers, required_skills, eligibility, application_deadline, responsibilities,
-                coordinator_name, coordinator_phone, coordinator_email, shifts_json, teams_json,
-                status, related_blood_camp, created_by, created_at, updated_at
-              ) VALUES (
-                'Mirpur Emergency Relief Distribution',
-                'Completed family food parcel and medical voucher distribution across Mirpur Section 10 & 12.',
-                'Food Distribution', 'Mirpur 10 Community Ground', 'Dhaka', 'Mirpur',
-                '2026-10-15', '09:00', '14:00', 12, 'Team coordination, Crowd management',
-                'Approved volunteers', '2026-10-12', 'Beneficiary verification and food parcel distribution',
-                'Tariqul Hasan', '+8801711000011', 'vol.coord@manobshetu.org',
-                '["09:00-14:00 Full Shift"]', '["Distribution Desk", "Registration Team"]',
-                'completed', 0, ?, ?, ?
-              )`,
-            )
-            .run(adminId, now, now);
-          histOppId = Number(insOpp.lastInsertRowid);
-        }
+    db.prepare(
+      `DELETE FROM volunteer_hour_reviews
+       WHERE attendance_id IN (
+         SELECT id FROM volunteer_attendance
+         WHERE volunteer_id IN (SELECT id FROM volunteer_profiles WHERE volunteer_code IN ('VOL-1001', 'VOL-1002'))
+            OR opportunity_id IN (SELECT id FROM volunteer_opportunities WHERE title = 'Mirpur Emergency Relief Distribution')
+       )`,
+    ).run();
 
-        const appRes = db
-          .prepare(
-            `INSERT INTO volunteer_applications (opportunity_id, volunteer_id, user_id, message, selected_shift, status, reviewed_by, reviewed_at, created_at, updated_at)
-             VALUES (?, ?, ?, 'Ready to assist with distribution desk.', '09:00-14:00 Full Shift', 'approved', ?, ?, ?, ?)`,
-          )
-          .run(histOppId, rahimVol.id, rahimVol.user_id, adminId, now, now, now);
+    db.prepare(
+      `DELETE FROM volunteer_attendance
+       WHERE volunteer_id IN (SELECT id FROM volunteer_profiles WHERE volunteer_code IN ('VOL-1001', 'VOL-1002'))
+          OR opportunity_id IN (SELECT id FROM volunteer_opportunities WHERE title = 'Mirpur Emergency Relief Distribution')`,
+    ).run();
 
-        const asgRes = db
-          .prepare(
-            `INSERT INTO volunteer_assignments (opportunity_id, application_id, volunteer_id, user_id, team_name, role_notes, assigned_by, created_at)
-             VALUES (?, ?, ?, ?, 'Distribution Desk', 'Led beneficiary voucher verification desk.', ?, ?)`,
-          )
-          .run(histOppId, appRes.lastInsertRowid, rahimVol.id, rahimVol.user_id, adminId, now);
+    db.prepare(
+      `DELETE FROM volunteer_assignments
+       WHERE volunteer_id IN (SELECT id FROM volunteer_profiles WHERE volunteer_code IN ('VOL-1001', 'VOL-1002'))
+          OR opportunity_id IN (SELECT id FROM volunteer_opportunities WHERE title = 'Mirpur Emergency Relief Distribution')`,
+    ).run();
 
-        db.prepare(
-          `INSERT INTO volunteer_attendance (
-            assignment_id, opportunity_id, volunteer_id, user_id, check_in_at, check_out_at,
-            submitted_hours, approved_hours, completion_report, attendance_status, review_status,
-            reviewed_by, review_note, reviewed_at, updated_at
-          ) VALUES (?, ?, ?, ?, '2026-10-15T09:00:00.000Z', '2026-10-15T14:00:00.000Z', 5.0, 5.0,
-            'Distributed 140 verified family nutrition parcels smoothly.', 'completed', 'approved', ?, 'Verified by field coordinator.', ?, ?)`,
-        ).run(asgRes.lastInsertRowid, histOppId, rahimVol.id, rahimVol.user_id, adminId, now, now);
+    db.prepare(
+      `DELETE FROM volunteer_applications
+       WHERE volunteer_id IN (SELECT id FROM volunteer_profiles WHERE volunteer_code IN ('VOL-1001', 'VOL-1002'))
+          OR opportunity_id IN (SELECT id FROM volunteer_opportunities WHERE title = 'Mirpur Emergency Relief Distribution')`,
+    ).run();
 
-        verifiedHrs = 5.0;
+    db.prepare(
+      `DELETE FROM volunteer_team_members
+       WHERE volunteer_id IN (SELECT id FROM volunteer_profiles WHERE volunteer_code IN ('VOL-1001', 'VOL-1002'))`,
+    ).run();
 
-        db.prepare(
-          `INSERT INTO volunteer_certificates (
-            certificate_code, volunteer_id, opportunity_id, certificate_type, title, verified_hours, issued_by, issued_at, status
-          ) VALUES ('CERT-2026-1001', ?, ?, 'Event Participation Certificate', 'Mirpur Emergency Relief Distribution', ?, ?, ?, 'active')`,
-        ).run(rahimVol.id, histOppId, verifiedHrs, adminId, now);
-      }
+    db.prepare(
+      `UPDATE volunteer_teams
+       SET leader_volunteer_id = NULL
+       WHERE leader_volunteer_id IN (SELECT id FROM volunteer_profiles WHERE volunteer_code IN ('VOL-1001', 'VOL-1002'))`,
+    ).run();
+
+    db.prepare(
+      `DELETE FROM volunteer_attendance_tokens
+       WHERE opportunity_id IN (SELECT id FROM volunteer_opportunities WHERE title = 'Mirpur Emergency Relief Distribution')`,
+    ).run();
+
+    db.prepare(
+      `DELETE FROM volunteer_opportunities
+       WHERE title = 'Mirpur Emergency Relief Distribution'`,
+    ).run();
+
+    db.prepare(
+      `UPDATE volunteer_opportunities
+       SET coordinator_name = 'Manobshetu Coordinator',
+           coordinator_phone = '+8801700000000',
+           coordinator_email = ?,
+           created_by = ?
+       WHERE LOWER(coordinator_email) IN ('vcoord@smartzakat.org', 'bcoord@smartzakat.org', 'vol.coord@manobshetu.org')`,
+    ).run(DEFAULT_ADMIN_EMAIL, adminId);
+
+    db.prepare(
+      `DELETE FROM volunteer_profiles WHERE volunteer_code IN ('VOL-1001', 'VOL-1002')`,
+    ).run();
+
+    // 2. Clean up demo blood donor profiles and requests
+    db.prepare(
+      `DELETE FROM donor_consents
+       WHERE donor_id IN (SELECT id FROM donor_profiles WHERE donor_code IN ('BDN-1001', 'BDN-1002', 'BDN-1003'))
+          OR blood_request_id IN (SELECT id FROM blood_requests WHERE request_code = 'BR-1001')`,
+    ).run();
+
+    db.prepare(
+      `DELETE FROM donor_responses
+       WHERE donor_id IN (SELECT id FROM donor_profiles WHERE donor_code IN ('BDN-1001', 'BDN-1002', 'BDN-1003'))`,
+    ).run();
+
+    db.prepare(
+      `DELETE FROM donor_contact_requests
+       WHERE donor_id IN (SELECT id FROM donor_profiles WHERE donor_code IN ('BDN-1001', 'BDN-1002', 'BDN-1003'))
+          OR blood_request_id IN (SELECT id FROM blood_requests WHERE request_code = 'BR-1001')`,
+    ).run();
+
+    db.prepare(
+      `DELETE FROM donation_records
+       WHERE donor_id IN (SELECT id FROM donor_profiles WHERE donor_code IN ('BDN-1001', 'BDN-1002', 'BDN-1003'))
+          OR blood_request_id IN (SELECT id FROM blood_requests WHERE request_code = 'BR-1001')`,
+    ).run();
+
+    db.prepare(
+      `DELETE FROM blood_requests WHERE request_code = 'BR-1001'`,
+    ).run();
+
+    db.prepare(
+      `DELETE FROM donor_profiles WHERE donor_code IN ('BDN-1001', 'BDN-1002', 'BDN-1003')`,
+    ).run();
+
+    db.prepare(
+      `UPDATE blood_donation_camps
+       SET contact_phone = '+8801700000000'
+       WHERE contact_phone = '+8801711000012'`,
+    ).run();
+
+    // 3. Clean up demo Zakat/Sadaqah donations, allocations, receipts, campaigns & patient_cases
+    db.prepare(`DELETE FROM receipts WHERE donation_id IN (SELECT id FROM donations WHERE is_demo = 1)`).run();
+    db.prepare(`DELETE FROM allocations WHERE donation_id IN (SELECT id FROM donations WHERE is_demo = 1)`).run();
+    db.prepare(`DELETE FROM donations WHERE is_demo = 1`).run();
+
+    db.prepare(`UPDATE campaigns SET raised_bdt = 0, is_demo = 0 WHERE is_demo = 1`).run();
+    db.prepare(
+      `DELETE FROM patient_cases WHERE case_ref IN ('#D-3012', '#E-4109', '#F-5281') AND is_demo = 1`,
+    ).run();
+    db.prepare(
+      `UPDATE patient_cases SET raised_bdt = 0, is_demo = 0, submitted_date_label = 'Verified Case' WHERE is_demo = 1`,
+    ).run();
+    db.prepare(`DELETE FROM audit_logs WHERE entity_type = 'platform' AND action = 'SYSTEM_SEEDED'`).run();
+
+    // 4. Clean up all foreign-key references to legacy/removed user IDs, then delete those users
+    if (legacyUserIds.length > 0) {
+      const idMarks = legacyUserIds.map(() => '?').join(', ');
+
+      // Reassign administrative/coordinator ownership references to sole admin
+      db.prepare(`UPDATE volunteer_teams SET coordinator_user_id = ? WHERE coordinator_user_id IN (${idMarks})`).run(adminId, ...legacyUserIds);
+      db.prepare(`UPDATE volunteer_opportunities SET created_by = ? WHERE created_by IN (${idMarks})`).run(adminId, ...legacyUserIds);
+      db.prepare(`UPDATE volunteer_profiles SET verified_by = ? WHERE verified_by IN (${idMarks})`).run(adminId, ...legacyUserIds);
+      db.prepare(`UPDATE volunteer_applications SET reviewed_by = ? WHERE reviewed_by IN (${idMarks})`).run(adminId, ...legacyUserIds);
+      db.prepare(`UPDATE volunteer_assignments SET assigned_by = ? WHERE assigned_by IN (${idMarks})`).run(adminId, ...legacyUserIds);
+      db.prepare(`UPDATE volunteer_attendance SET reviewed_by = ? WHERE reviewed_by IN (${idMarks})`).run(adminId, ...legacyUserIds);
+      db.prepare(`UPDATE volunteer_hour_reviews SET reviewer_user_id = ? WHERE reviewer_user_id IN (${idMarks})`).run(adminId, ...legacyUserIds);
+      db.prepare(`UPDATE volunteer_attendance_tokens SET created_by = ? WHERE created_by IN (${idMarks})`).run(adminId, ...legacyUserIds);
+      db.prepare(`UPDATE volunteer_certificates SET issued_by = ? WHERE issued_by IN (${idMarks})`).run(adminId, ...legacyUserIds);
+      db.prepare(`UPDATE donor_profiles SET verified_by = ? WHERE verified_by IN (${idMarks})`).run(adminId, ...legacyUserIds);
+      db.prepare(`UPDATE blood_requests SET reviewed_by = ? WHERE reviewed_by IN (${idMarks})`).run(adminId, ...legacyUserIds);
+      db.prepare(`UPDATE donor_contact_requests SET requested_by_user_id = ? WHERE requested_by_user_id IN (${idMarks})`).run(adminId, ...legacyUserIds);
+      db.prepare(`UPDATE donation_records SET verified_by = ? WHERE verified_by IN (${idMarks})`).run(adminId, ...legacyUserIds);
+      db.prepare(`UPDATE blood_donation_camps SET created_by = ? WHERE created_by IN (${idMarks})`).run(adminId, ...legacyUserIds);
+      db.prepare(`UPDATE donations SET reconciled_by = NULL WHERE reconciled_by IN (${idMarks})`).run(...legacyUserIds);
+
+      // Delete user-owned records in strict child -> parent order
+      db.prepare(`DELETE FROM receipts WHERE donation_id IN (SELECT id FROM donations WHERE user_id IN (${idMarks}))`).run(...legacyUserIds);
+      db.prepare(`DELETE FROM allocations WHERE donation_id IN (SELECT id FROM donations WHERE user_id IN (${idMarks}))`).run(...legacyUserIds);
+      db.prepare(`DELETE FROM donations WHERE user_id IN (${idMarks})`).run(...legacyUserIds);
+      db.prepare(`DELETE FROM reminders WHERE user_id IN (${idMarks})`).run(...legacyUserIds);
+      db.prepare(`DELETE FROM ramadan_plans WHERE user_id IN (${idMarks})`).run(...legacyUserIds);
+      db.prepare(`DELETE FROM auto_pay_plans WHERE user_id IN (${idMarks})`).run(...legacyUserIds);
+      db.prepare(`DELETE FROM zakat_calculations WHERE user_id IN (${idMarks})`).run(...legacyUserIds);
+      db.prepare(`DELETE FROM blood_camp_registrations WHERE user_id IN (${idMarks})`).run(...legacyUserIds);
+      db.prepare(`DELETE FROM blood_requests WHERE requester_user_id IN (${idMarks})`).run(...legacyUserIds);
+      db.prepare(`DELETE FROM donor_profiles WHERE user_id IN (${idMarks})`).run(...legacyUserIds);
+      db.prepare(`DELETE FROM volunteer_profiles WHERE user_id IN (${idMarks})`).run(...legacyUserIds);
+      db.prepare(`DELETE FROM notifications WHERE user_id IN (${idMarks})`).run(...legacyUserIds);
+      db.prepare(`DELETE FROM user_roles WHERE user_id IN (${idMarks})`).run(...legacyUserIds);
+      db.prepare(`DELETE FROM sessions WHERE user_id IN (${idMarks})`).run(...legacyUserIds);
+      db.prepare(`DELETE FROM audit_logs WHERE actor_user_id IN (${idMarks})`).run(...legacyUserIds);
+      db.prepare(`DELETE FROM users WHERE id IN (${idMarks})`).run(...legacyUserIds);
     }
+  };
+
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    tx();
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
   }
 }

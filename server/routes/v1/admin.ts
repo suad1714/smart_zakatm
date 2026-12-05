@@ -1,9 +1,14 @@
 import { Router } from 'express';
 import { AuthenticatedRequest, requireRole } from '../../middleware/auth';
-import { createDatabaseBackup, getDb } from '../../db/sqlite/client';
+import { createDatabaseBackup, getDb, listDatabaseBackups, verifyDatabaseBackupFile } from '../../db/sqlite/client';
 import { getZakatConfigFromDb } from '../../db/sqlite/queries';
 import { getSystemReadinessSummary } from '../../config';
 import { logAuditEvent } from '../../services/auth/auditService';
+import {
+  InputValidationError,
+  parseFiniteNumber,
+  parsePositiveIntId,
+} from '../../lib/validation';
 import {
   listAllDonationsForAdmin,
   PaymentError,
@@ -236,66 +241,94 @@ router.get('/overview', (_req, res) => {
 });
 
 router.post('/cases/:id/review', (req: AuthenticatedRequest, res) => {
-  const db = getDb();
-  const id = Number(req.params.id);
-  const decision = req.body?.decision === 'approve' ? 'verified' : 'rejected';
+  try {
+    const db = getDb();
+    const id = parsePositiveIntId(req.params.id, 'case ID');
+    const rawDecision = req.body?.decision;
+    if (rawDecision !== 'approve' && rawDecision !== 'reject') {
+      throw new InputValidationError('INVALID_DECISION', 'Decision must be either approve or reject.');
+    }
+    const decision = rawDecision === 'approve' ? 'verified' : 'rejected';
 
-  const existing = db.prepare('SELECT id, case_ref FROM patient_cases WHERE id = ?').get(id) as
-    | { id: number; case_ref: string }
-    | undefined;
-  if (!existing) {
-    res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Patient case not found.' } });
-    return;
+    const existing = db.prepare('SELECT id, case_ref FROM patient_cases WHERE id = ?').get(id) as
+      | { id: number; case_ref: string }
+      | undefined;
+    if (!existing) {
+      res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Patient case not found.' } });
+      return;
+    }
+
+    db.prepare(
+      `UPDATE patient_cases SET verification_status = ?, hospital_verified = ? WHERE id = ?`,
+    ).run(decision, decision === 'verified' ? 1 : 0, id);
+
+    logAuditEvent({
+      actorUserId: req.user!.id,
+      action: decision === 'verified' ? 'CASE_APPROVED' : 'CASE_REJECTED',
+      entityType: 'patient_case',
+      entityId: id,
+      details: { caseRef: existing.case_ref },
+    });
+
+    res.json({ id, verificationStatus: decision });
+  } catch (err) {
+    if (err instanceof InputValidationError) {
+      res.status(err.statusCode).json({ error: { code: err.code, message: err.message } });
+      return;
+    }
+    res.status(500).json({ error: { code: 'SERVER_ERROR', message: 'Unable to review patient case.' } });
   }
-
-  db.prepare(
-    `UPDATE patient_cases SET verification_status = ?, hospital_verified = ? WHERE id = ?`,
-  ).run(decision, decision === 'verified' ? 1 : 0, id);
-
-  logAuditEvent({
-    actorUserId: req.user!.id,
-    action: decision === 'verified' ? 'CASE_APPROVED' : 'CASE_REJECTED',
-    entityType: 'patient_case',
-    entityId: id,
-    details: { caseRef: existing.case_ref },
-  });
-
-  res.json({ id, verificationStatus: decision });
 });
 
 router.patch('/config', (req: AuthenticatedRequest, res) => {
-  const db = getDb();
-  const current = getZakatConfigFromDb();
-  const body = req.body ?? {};
-  const next = {
-    ...current,
-    goldPricePerGramBdt: body.goldPricePerGramBdt
-      ? Math.max(100, Number(body.goldPricePerGramBdt))
-      : current.goldPricePerGramBdt,
-    silverPricePerGramBdt: body.silverPricePerGramBdt
-      ? Math.max(10, Number(body.silverPricePerGramBdt))
-      : current.silverPricePerGramBdt,
-    nisabBasis:
-      body.nisabBasis === 'gold' || body.nisabBasis === 'silver'
-        ? body.nisabBasis
-        : current.nisabBasis,
-    metalPricesUpdatedAt: new Date().toISOString().slice(0, 10),
-  };
+  try {
+    const db = getDb();
+    const current = getZakatConfigFromDb();
+    const body = req.body ?? {};
+    const goldPricePerGramBdt =
+      body.goldPricePerGramBdt !== undefined
+        ? parseFiniteNumber(body.goldPricePerGramBdt, 'Gold price per gram', { min: 100, max: 500_000 })
+        : current.goldPricePerGramBdt;
+    const silverPricePerGramBdt =
+      body.silverPricePerGramBdt !== undefined
+        ? parseFiniteNumber(body.silverPricePerGramBdt, 'Silver price per gram', { min: 10, max: 50_000 })
+        : current.silverPricePerGramBdt;
+    if (body.nisabBasis !== undefined && body.nisabBasis !== 'gold' && body.nisabBasis !== 'silver') {
+      throw new InputValidationError('INVALID_NISAB_BASIS', 'Nisab basis must be gold or silver.');
+    }
 
-  db.prepare(
-    `INSERT INTO system_config (key, value, updated_at) VALUES ('zakat_config', ?, ?)
-     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
-  ).run(JSON.stringify(next), new Date().toISOString());
+    const next = {
+      ...current,
+      goldPricePerGramBdt,
+      silverPricePerGramBdt,
+      nisabBasis:
+        body.nisabBasis === 'gold' || body.nisabBasis === 'silver'
+          ? body.nisabBasis
+          : current.nisabBasis,
+      metalPricesUpdatedAt: new Date().toISOString().slice(0, 10),
+    };
 
-  logAuditEvent({
-    actorUserId: req.user!.id,
-    action: 'ZAKAT_CONFIG_UPDATED',
-    entityType: 'system_config',
-    entityId: 'zakat_config',
-    details: next,
-  });
+    db.prepare(
+      `INSERT INTO system_config (key, value, updated_at) VALUES ('zakat_config', ?, ?)
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+    ).run(JSON.stringify(next), new Date().toISOString());
 
-  res.json({ config: next });
+    logAuditEvent({
+      actorUserId: req.user!.id,
+      action: 'ZAKAT_CONFIG_UPDATED',
+      entityType: 'system_config',
+      entityId: 'zakat_config',
+      details: next,
+    });
+
+    res.json({ config: next });
+  } catch (err) {
+    if (err instanceof InputValidationError) {
+      res.status(err.statusCode).json({ error: { code: err.code, message: err.message } });
+      return;
+    }
+    res.status(500).json({ error: { code: 'SERVER_ERROR', message: 'Unable to update configuration.' } });
+  }
 });
 
 // Live Cross-Pillar Operations Analytics
@@ -343,9 +376,14 @@ router.get('/users', requireRole('admin'), (_req, res) => {
 
 router.patch('/users/:id/roles', requireRole('admin'), (req: AuthenticatedRequest, res) => {
   try {
-    const updated = updateUserRoleAndCapabilities(req.user!.id, Number(req.params.id), req.body ?? {});
+    const targetUserId = parsePositiveIntId(req.params.id, 'user ID');
+    const updated = updateUserRoleAndCapabilities(req.user!.id, targetUserId, req.body ?? {});
     res.json({ user: updated });
   } catch (err) {
+    if (err instanceof InputValidationError) {
+      res.status(err.statusCode).json({ error: { code: err.code, message: err.message } });
+      return;
+    }
     if (err instanceof OperationsServiceError) {
       res.status(err.status).json({ error: { code: err.code, message: err.message } });
       return;
@@ -356,22 +394,29 @@ router.patch('/users/:id/roles', requireRole('admin'), (req: AuthenticatedReques
 
 // Payment Reconciliation & Refund Audit Controls
 router.get('/reconciliation', (req, res) => {
-  const status = req.query.status ? String(req.query.status) : undefined;
+  const rawStatus = req.query.status ? String(req.query.status).trim().toLowerCase() : undefined;
+  const allowedStatuses = new Set(['pending', 'succeeded', 'failed', 'cancelled', 'refunded']);
+  const status = rawStatus && allowedStatuses.has(rawStatus) ? rawStatus : undefined;
   res.json(listAllDonationsForAdmin(status));
 });
 
 router.post('/reconciliation/:id', requireRole('admin'), (req: AuthenticatedRequest, res) => {
   try {
+    const donationId = parsePositiveIntId(req.params.id, 'donation ID');
     const action = req.body?.action === 'refund' ? 'refund' : 'reconcile';
-    const reason = req.body?.reason ? String(req.body.reason) : '';
+    const reason = req.body?.reason ? String(req.body.reason).slice(0, 500) : '';
     const result = reconcileOrRefundDonation({
       actorUserId: req.user!.id,
-      donationId: Number(req.params.id),
+      donationId,
       action,
       reason,
     });
     res.json({ reconciliation: result });
   } catch (err) {
+    if (err instanceof InputValidationError) {
+      res.status(err.statusCode).json({ error: { code: err.code, message: err.message } });
+      return;
+    }
     if (err instanceof PaymentError) {
       res.status(err.statusCode).json({ error: { code: err.code, message: err.message } });
       return;
@@ -396,8 +441,13 @@ router.get('/system/health', requireRole('admin'), (_req, res) => {
   res.json({
     readiness: getSystemReadinessSummary(),
     databaseCounts: counts,
+    backups: listDatabaseBackups().slice(0, 7),
     checkedAt: new Date().toISOString(),
   });
+});
+
+router.get('/system/backups', requireRole('admin'), (_req, res) => {
+  res.json({ backups: listDatabaseBackups() });
 });
 
 router.post('/system/backup', requireRole('admin'), (req: AuthenticatedRequest, res) => {
@@ -412,6 +462,23 @@ router.post('/system/backup', requireRole('admin'), (req: AuthenticatedRequest, 
     res.status(201).json({ backup });
   } catch {
     res.status(500).json({ error: { code: 'BACKUP_FAILED', message: 'Unable to create database backup.' } });
+  }
+});
+
+router.post('/system/backups/:filename/verify', requireRole('admin'), (req: AuthenticatedRequest, res) => {
+  try {
+    const filename = String(req.params.filename || '').trim();
+    if (!/^manobshetu-backup-[\w-]+\.db$/.test(filename)) {
+      throw new InputValidationError('INVALID_FILENAME', 'Invalid backup filename.');
+    }
+    const result = verifyDatabaseBackupFile(filename);
+    res.json({ verification: result });
+  } catch (err) {
+    if (err instanceof InputValidationError) {
+      res.status(err.statusCode).json({ error: { code: err.code, message: err.message } });
+      return;
+    }
+    res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Backup file could not be verified.' } });
   }
 });
 

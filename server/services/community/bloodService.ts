@@ -15,6 +15,7 @@ import {
   matchDonorsForRequest,
 } from '../../../src/domain/blood';
 import { createNotification, recordAuditLog } from '../operations/notificationService';
+import { sanitizeCsvCell } from '../../lib/validation';
 
 export class BloodServiceError extends Error {
   constructor(
@@ -1414,7 +1415,6 @@ export function getBloodAdminOverview(filters: {
 
 export function exportBloodCsv(kind: 'donors' | 'requests'): string {
   const db = getDb();
-  const esc = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
 
   if (kind === 'donors') {
     const rows = db
@@ -1451,7 +1451,7 @@ export function exportBloodCsv(kind: 'donors' | 'requests'): string {
           r.availability_status,
           r.verification_status,
         ]
-          .map(esc)
+          .map(sanitizeCsvCell)
           .join(','),
       ),
     ].join('\n');
@@ -1491,7 +1491,7 @@ export function exportBloodCsv(kind: 'donors' | 'requests'): string {
         r.urgency,
         r.status,
       ]
-        .map(esc)
+        .map(sanitizeCsvCell)
         .join(','),
     ),
   ].join('\n');

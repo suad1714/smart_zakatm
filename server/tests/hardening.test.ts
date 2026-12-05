@@ -4,7 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { serverConfig, validateSecretStrength } from '../config';
 import { resetDbForTests, getDb } from '../db/sqlite/client';
 import { consumeRateLimit } from '../middleware/rateLimit';
-import { createSession } from '../middleware/auth';
+import { createSession, hashSessionToken } from '../middleware/auth';
 import {
   authenticateWithPassword,
   changeUserPassword,
@@ -29,10 +29,14 @@ resetDbForTests(null as unknown as DatabaseSync);
 getDb();
 
 function sessionExists(token: string): boolean {
-  const row = getDb().prepare('SELECT token FROM sessions WHERE token = ?').get(token) as
+  const rawRow = getDb().prepare('SELECT token FROM sessions WHERE token = ?').get(token) as
     | { token: string }
     | undefined;
-  return Boolean(row);
+  assert.equal(rawRow, undefined, 'Raw session token must never be stored in plaintext');
+  const hashedRow = getDb()
+    .prepare('SELECT token FROM sessions WHERE token = ?')
+    .get(hashSessionToken(token)) as { token: string } | undefined;
+  return Boolean(hashedRow);
 }
 
 test('validateSecretStrength enforces strong production secrets and falls back safely when unset', () => {
@@ -122,12 +126,20 @@ test('Password change and OTP reset revoke other sessions and invalidate old OTP
 
 test('Payment callback rejects mismatched providerReference and atomic refund adjusts campaign totals', () => {
   const db = getDb();
+  const admin = db.prepare(`SELECT id FROM users WHERE role = 'admin' LIMIT 1`).get() as { id: number };
+  const donor = registerDonorAccount({
+    name: 'Refund Test Donor',
+    email: 'refund-donor@example.com',
+    phone: '+8801712345679',
+    password: 'DonorPass123!',
+  });
+
   const beforeCampaign = db
     .prepare('SELECT raised_bdt FROM campaigns WHERE id = 1')
     .get() as { raised_bdt: number };
 
   const checkout = initiateDonationCheckout({
-    userId: 1,
+    userId: donor.id,
     type: 'donation',
     amountBdt: 5000,
     anonymous: false,
@@ -166,13 +178,13 @@ test('Payment callback rejects mismatched providerReference and atomic refund ad
   reconcileOrRefundDonation({
     donationId: checkout.donationId,
     action: 'reconcile',
-    actorUserId: 2,
+    actorUserId: admin.id,
   });
   reconcileOrRefundDonation({
     donationId: checkout.donationId,
     action: 'refund',
     reason: 'Duplicate gateway charge verified against settlement report',
-    actorUserId: 2,
+    actorUserId: admin.id,
   });
 
   const afterRefund = db
@@ -181,37 +193,91 @@ test('Payment callback rejects mismatched providerReference and atomic refund ad
   assert.equal(afterRefund.raised_bdt, beforeCampaign.raised_bdt);
 });
 
-test('Public verification supports verified Zakat receipts (ZK-10482) without exposing donor PII', () => {
-  const verified = verifyPublicCode('ZK-10482');
+test('Public verification supports verified Zakat receipts without exposing donor PII', () => {
+  const donor = registerDonorAccount({
+    name: 'Privacy Verified Donor',
+    email: 'privacy-verify@example.com',
+    phone: '+8801712345680',
+    password: 'DonorPass123!',
+  });
+
+  const checkout = initiateDonationCheckout({
+    userId: donor.id,
+    type: 'zakat',
+    amountBdt: 12000,
+    anonymous: false,
+    recurring: false,
+    paymentMethod: 'bkash',
+    idempotencyKey: 'hardening-verify-receipt-1',
+    allocations: [
+      { recipientId: 1, percent: 50 },
+      { recipientId: 2, percent: 50 },
+    ],
+  });
+  const confirmed = processVerifiedPaymentCallback({
+    donationId: checkout.donationId,
+    providerReference: checkout.providerReference,
+    outcome: 'succeeded',
+    actorUserId: donor.id,
+  });
+  assert.ok(confirmed.receiptRef);
+
+  const verified = verifyPublicCode(confirmed.receiptRef);
   assert.ok(verified);
   assert.equal(verified.kind, 'receipt');
   if (verified.kind === 'receipt') {
-    assert.equal(verified.code, 'ZK-10482');
+    assert.equal(verified.code, confirmed.receiptRef);
     assert.equal(verified.verified, true);
     assert.equal(verified.giftType, 'zakat');
-    assert.ok(verified.amountBdt > 0);
+    assert.equal(verified.amountBdt, 12000);
     assert.ok(verified.scholarEligibilityNote);
-    assert.ok(verified.allocations.length > 0);
+    assert.equal(verified.allocations.length, 2);
     // Ensure zero donor PII leaked
     const serialized = JSON.stringify(verified);
-    assert.equal(serialized.includes('rahim@example.com'), false);
-    assert.equal(serialized.includes('Rahim Uddin'), false);
+    assert.equal(serialized.includes(donor.email), false);
+    assert.equal(serialized.includes(donor.name), false);
   }
 });
 
 test('generateZakatHistorySummaryPdf renders valid PDF summaries for all-time and empty custom ranges', async () => {
-  const donations = loadUserDonations(1);
+  const donor = registerDonorAccount({
+    name: 'Summary Pdf Donor',
+    email: 'summary-pdf@example.com',
+    phone: '+8801712345681',
+    password: 'DonorPass123!',
+  });
+
+  for (const [idx, amountBdt] of [15000, 10000].entries()) {
+    const c = initiateDonationCheckout({
+      userId: donor.id,
+      type: 'zakat',
+      amountBdt,
+      anonymous: false,
+      recurring: false,
+      paymentMethod: 'bkash',
+      idempotencyKey: `hardening-summary-pdf-${idx}`,
+      allocations: [{ recipientId: 1, percent: 100 }],
+    });
+    processVerifiedPaymentCallback({
+      donationId: c.donationId,
+      providerReference: c.providerReference,
+      outcome: 'succeeded',
+      actorUserId: donor.id,
+    });
+  }
+
+  const donations = loadUserDonations(donor.id);
   const allTimeSummary = buildZakatHistorySummary(
     donations,
     { zakatDue: 12500, nisabBasis: 'silver', createdAt: '2026-03-01T00:00:00.000Z' },
     { scope: 'all', currentYear: 2026 },
   );
-  assert.ok(allTimeSummary.transactionCount >= 3);
-  assert.ok(allTimeSummary.totalZakatPaidBdt >= 62500);
+  assert.equal(allTimeSummary.transactionCount, 2);
+  assert.equal(allTimeSummary.totalZakatPaidBdt, 25000);
 
-  const allTimePdf = await generateZakatHistorySummaryPdf(allTimeSummary, 'Rahim Ahmed', {
-    phone: '+8801711000001',
-    email: 'rahim@example.com',
+  const allTimePdf = await generateZakatHistorySummaryPdf(allTimeSummary, donor.name, {
+    phone: donor.phone,
+    email: donor.email,
   });
   assert.ok(Buffer.isBuffer(allTimePdf));
   assert.equal(allTimePdf.subarray(0, 5).toString('utf8'), '%PDF-');
@@ -224,7 +290,7 @@ test('generateZakatHistorySummaryPdf renders valid PDF summaries for all-time an
     currentYear: 2026,
   });
   assert.equal(emptySummary.transactionCount, 0);
-  const emptyPdf = await generateZakatHistorySummaryPdf(emptySummary, 'Rahim Ahmed');
+  const emptyPdf = await generateZakatHistorySummaryPdf(emptySummary, donor.name);
   assert.equal(emptyPdf.subarray(0, 5).toString('utf8'), '%PDF-');
   assert.ok(emptyPdf.length > 1500);
 });

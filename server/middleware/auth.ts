@@ -3,13 +3,18 @@ import { NextFunction, Request, Response } from 'express';
 import { serverConfig } from '../config';
 import { getDb } from '../db/sqlite/client';
 import { CapabilityRole, User, UserRole } from '../../src/domain/types';
+import { logSecurityEvent } from '../services/auth/auditService';
 
 export interface AuthenticatedRequest extends Request {
   user?: User;
   sessionToken?: string;
 }
 
-const COOKIE_NAME = 'sz_session';
+export const COOKIE_NAME = 'sz_session';
+
+export function hashSessionToken(token: string): string {
+  return crypto.createHash('sha256').update(token).digest('hex');
+}
 
 function parseCookies(cookieHeader: string | undefined): Record<string, string> {
   if (!cookieHeader) return {};
@@ -18,8 +23,12 @@ function parseCookies(cookieHeader: string | undefined): Record<string, string> 
     const idx = part.indexOf('=');
     if (idx === -1) continue;
     const key = part.slice(0, idx).trim();
-    const val = decodeURIComponent(part.slice(idx + 1).trim());
-    result[key] = val;
+    try {
+      const val = decodeURIComponent(part.slice(idx + 1).trim());
+      result[key] = val;
+    } catch {
+      result[key] = part.slice(idx + 1).trim();
+    }
   }
   return result;
 }
@@ -27,6 +36,7 @@ function parseCookies(cookieHeader: string | undefined): Record<string, string> 
 export function createSession(userId: number): string {
   const db = getDb();
   const token = crypto.randomBytes(32).toString('hex');
+  const tokenHash = hashSessionToken(token);
   const now = new Date();
   const expiresAt = new Date(now.getTime() + serverConfig.sessionInactivityMs).toISOString();
   const nowIso = now.toISOString();
@@ -34,22 +44,24 @@ export function createSession(userId: number): string {
   db.prepare(
     `INSERT INTO sessions (token, user_id, expires_at, last_active_at, created_at)
      VALUES (?, ?, ?, ?, ?)`,
-  ).run(token, userId, expiresAt, nowIso, nowIso);
+  ).run(tokenHash, userId, expiresAt, nowIso, nowIso);
 
   return token;
 }
 
 export function destroySession(token: string): void {
   const db = getDb();
-  db.prepare('DELETE FROM sessions WHERE token = ?').run(token);
+  const tokenHash = hashSessionToken(token);
+  db.prepare('DELETE FROM sessions WHERE token = ? OR token = ?').run(tokenHash, token);
 }
 
 export function destroyAllUserSessions(userId: number, exceptToken?: string | null): number {
   const db = getDb();
   if (exceptToken) {
+    const keepHash = hashSessionToken(exceptToken);
     const info = db
-      .prepare('DELETE FROM sessions WHERE user_id = ? AND token != ?')
-      .run(userId, exceptToken);
+      .prepare('DELETE FROM sessions WHERE user_id = ? AND token != ? AND token != ?')
+      .run(userId, keepHash, exceptToken);
     return Number(info.changes || 0);
   }
   const info = db.prepare('DELETE FROM sessions WHERE user_id = ?').run(userId);
@@ -117,6 +129,7 @@ export function attachSessionUser(req: AuthenticatedRequest, res: Response, next
     return;
   }
 
+  const tokenHash = hashSessionToken(token);
   const db = getDb();
   const row = db
     .prepare(
@@ -125,7 +138,7 @@ export function attachSessionUser(req: AuthenticatedRequest, res: Response, next
        JOIN users u ON u.id = s.user_id
        WHERE s.token = ?`,
     )
-    .get(token) as Record<string, unknown> | undefined;
+    .get(tokenHash) as Record<string, unknown> | undefined;
 
   if (!row) {
     if (cookieToken) clearSessionCookie(req, res);
@@ -149,7 +162,7 @@ export function attachSessionUser(req: AuthenticatedRequest, res: Response, next
   db.prepare('UPDATE sessions SET last_active_at = ?, expires_at = ? WHERE token = ?').run(
     now.toISOString(),
     newExpires,
-    token,
+    tokenHash,
   );
   setSessionCookie(req, res, token);
 
@@ -173,6 +186,12 @@ export function attachSessionUser(req: AuthenticatedRequest, res: Response, next
 
 export function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunction): void {
   if (!req.user) {
+    logSecurityEvent({
+      event: 'UNAUTHORIZED_ACCESS_ATTEMPT',
+      severity: 'warn',
+      path: req.originalUrl,
+      ip: req.ip || req.socket.remoteAddress || 'unknown',
+    });
     res.status(401).json({
       error: {
         code: 'UNAUTHORIZED',
@@ -187,12 +206,26 @@ export function requireAuth(req: AuthenticatedRequest, res: Response, next: Next
 export function requireRole(...allowedRoles: UserRole[]) {
   return (req: AuthenticatedRequest, res: Response, next: NextFunction): void => {
     if (!req.user) {
+      logSecurityEvent({
+        event: 'UNAUTHORIZED_ROLE_ATTEMPT',
+        severity: 'warn',
+        path: req.originalUrl,
+        ip: req.ip || req.socket.remoteAddress || 'unknown',
+      });
       res.status(401).json({
         error: { code: 'UNAUTHORIZED', message: 'Authentication required.' },
       });
       return;
     }
     if (!allowedRoles.includes(req.user.role)) {
+      logSecurityEvent({
+        event: 'FORBIDDEN_ROLE_ACCESS',
+        severity: 'high',
+        actorUserId: req.user.id,
+        path: req.originalUrl,
+        ip: req.ip || req.socket.remoteAddress || 'unknown',
+        details: { userRole: req.user.role, allowedRoles: allowedRoles.join(',') },
+      });
       res.status(403).json({
         error: {
           code: 'FORBIDDEN',
@@ -215,12 +248,26 @@ export function userHasCapability(user: User | undefined, ...caps: CapabilityRol
 export function requireCapability(...allowedCaps: CapabilityRole[]) {
   return (req: AuthenticatedRequest, res: Response, next: NextFunction): void => {
     if (!req.user) {
+      logSecurityEvent({
+        event: 'UNAUTHORIZED_CAPABILITY_ATTEMPT',
+        severity: 'warn',
+        path: req.originalUrl,
+        ip: req.ip || req.socket.remoteAddress || 'unknown',
+      });
       res.status(401).json({
         error: { code: 'UNAUTHORIZED', message: 'Authentication required.' },
       });
       return;
     }
     if (!userHasCapability(req.user, ...allowedCaps)) {
+      logSecurityEvent({
+        event: 'FORBIDDEN_CAPABILITY_ACCESS',
+        severity: 'high',
+        actorUserId: req.user.id,
+        path: req.originalUrl,
+        ip: req.ip || req.socket.remoteAddress || 'unknown',
+        details: { requiredCapabilities: allowedCaps.join(',') },
+      });
       res.status(403).json({
         error: {
           code: 'FORBIDDEN',
@@ -233,10 +280,28 @@ export function requireCapability(...allowedCaps: CapabilityRole[]) {
   };
 }
 
+export function isOriginAllowedForHost(originHeader: string, expectedHost: string): boolean {
+  if (!originHeader) return false;
+  try {
+    const parsed = new URL(originHeader);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+    if (expectedHost && parsed.host === expectedHost) return true;
+    try {
+      const configured = new URL(serverConfig.appUrl);
+      if (parsed.origin === configured.origin) return true;
+    } catch {
+      // ignore invalid APP_URL
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 /**
- * CSRF protection for cookie-authenticated mutating requests.
- * Requests bearing an explicit Authorization: Bearer token, X-Requested-With header,
- * or matching same-origin Host/Origin are permitted; cross-site cookie-only mutations are rejected.
+ * CSRF protection for mutating requests.
+ * Rejects any cross-site Origin immediately, then verifies either same-origin
+ * Origin/Referer, Bearer token, or X-Requested-With on cookie-authenticated calls.
  */
 export function verifyCsrfOrigin(req: Request, res: Response, next: NextFunction): void {
   const method = req.method.toUpperCase();
@@ -246,6 +311,25 @@ export function verifyCsrfOrigin(req: Request, res: Response, next: NextFunction
   }
   if (req.path.startsWith('/webhooks/')) {
     next();
+    return;
+  }
+
+  const expectedHost = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim();
+  const explicitOrigin = String(req.headers.origin || '').trim();
+  if (explicitOrigin && !isOriginAllowedForHost(explicitOrigin, expectedHost)) {
+    logSecurityEvent({
+      event: 'CSRF_ORIGIN_BLOCKED',
+      severity: 'high',
+      path: req.originalUrl,
+      ip: req.ip || req.socket.remoteAddress || 'unknown',
+      details: { origin: explicitOrigin },
+    });
+    res.status(403).json({
+      error: {
+        code: 'CSRF_ORIGIN_MISMATCH',
+        message: 'Cross-site state-changing request blocked for security.',
+      },
+    });
     return;
   }
 
@@ -262,25 +346,24 @@ export function verifyCsrfOrigin(req: Request, res: Response, next: NextFunction
     return;
   }
 
-  const xRequestedWith = String(req.headers['x-requested-with'] || '');
-  if (xRequestedWith.toLowerCase() === 'xmlhttprequest') {
+  const originOrReferer = explicitOrigin || String(req.headers.referer || '').trim();
+  if (originOrReferer && isOriginAllowedForHost(originOrReferer, expectedHost)) {
     next();
     return;
   }
 
-  const expectedHost = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim();
-  const originHeader = String(req.headers.origin || req.headers.referer || '').trim();
-  if (originHeader && expectedHost) {
-    try {
-      const parsed = new URL(originHeader);
-      if (parsed.host === expectedHost) {
-        next();
-        return;
-      }
-    } catch {
-      // malformed origin falls through to reject
-    }
+  const xRequestedWith = String(req.headers['x-requested-with'] || '');
+  if (!explicitOrigin && xRequestedWith.toLowerCase() === 'xmlhttprequest') {
+    next();
+    return;
   }
+
+  logSecurityEvent({
+    event: 'CSRF_CHECK_FAILED',
+    severity: 'warn',
+    path: req.originalUrl,
+    ip: req.ip || req.socket.remoteAddress || 'unknown',
+  });
 
   res.status(403).json({
     error: {

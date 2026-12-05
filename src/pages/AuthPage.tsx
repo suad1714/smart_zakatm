@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { signInWithPopup } from 'firebase/auth';
 import { useApp } from '../context/AppContext';
 import { apiRequest, ApiError, setFirebaseIdToken, setSessionToken } from '../services/api';
@@ -6,7 +6,7 @@ import { auth, googleAuthProvider } from '../lib/firebase';
 import { User } from '../domain/types';
 import { SafeImage } from '../components/SafeImage';
 
-type AuthMode = 'login' | 'register' | 'otp' | 'forgot';
+type AuthMode = 'login' | 'register' | 'otp' | 'forgot' | 'admin-claim';
 
 export function AuthPage() {
   const { language, t, navigate, setUser } = useApp();
@@ -20,10 +20,28 @@ export function AuthPage() {
   const [otpSent, setOtpSent] = useState(false);
   const [sandboxCodeHint, setSandboxCodeHint] = useState<string | null>(null);
   const [newPassword, setNewPassword] = useState('');
+  const [adminSetupEmail, setAdminSetupEmail] = useState<string | null>(null);
+  const [adminSetupPassword, setAdminSetupPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    apiRequest<{ needsClaim: boolean; adminEmail: string | null }>('/api/v1/auth/admin-setup-status')
+      .then((res) => {
+        if (active && res.needsClaim && res.adminEmail) {
+          setAdminSetupEmail(res.adminEmail);
+        }
+      })
+      .catch(() => {
+        // Ignore if offline
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const params = new URLSearchParams(window.location.search);
   const rawRedirect = params.get('redirect');
@@ -145,7 +163,7 @@ export function AuthPage() {
       });
       setOtpSent(true);
       setSandboxCodeHint(res.sandboxCodeHint);
-      setInfo('Sandbox OTP generated (valid for 5 minutes).');
+      setInfo('Verification code sent (valid for 5 minutes).');
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Unable to send OTP.');
     } finally {
@@ -180,7 +198,7 @@ export function AuthPage() {
       });
       setOtpSent(true);
       setSandboxCodeHint(res.sandboxCodeHint);
-      setInfo('Sandbox recovery code generated.');
+      setInfo('Recovery code sent (valid for 5 minutes).');
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Unable to send recovery code.');
     } finally {
@@ -203,6 +221,25 @@ export function AuthPage() {
       setInfo('Password updated. You may now sign in.');
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Could not reset password.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleAdminClaimSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setInfo(null);
+    setLoading(true);
+    try {
+      const res = await apiRequest<{ user: User }>('/api/v1/auth/admin-claim', {
+        method: 'POST',
+        body: JSON.stringify({ password: adminSetupPassword }),
+      });
+      setAdminSetupEmail(null);
+      handleSuccessAuth(res.user);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Could not initialize administrator password.');
     } finally {
       setLoading(false);
     }
@@ -246,14 +283,33 @@ export function AuthPage() {
               {mode === 'register' && t.auth.registerTitle}
               {mode === 'otp' && t.auth.otpTitle}
               {mode === 'forgot' && t.auth.forgotTitle}
+              {mode === 'admin-claim' && 'Initialize Administrator Account'}
             </h2>
             <p className="text-sm text-[#5C6B62] mt-1">
               {mode === 'login' && t.auth.signInSubtitle}
               {mode === 'register' && t.auth.registerSubtitle}
               {mode === 'otp' && t.auth.otpSubtitle}
               {mode === 'forgot' && t.auth.forgotSubtitle}
+              {mode === 'admin-claim' && `Set the initial password for ${adminSetupEmail || 'the primary administrator'}.`}
             </p>
           </div>
+
+          {adminSetupEmail && mode === 'login' && (
+            <div className="p-3.5 rounded-xl bg-[#FAF8F4] border border-[#D8D1C2] text-xs text-[#1D2B24] flex items-center justify-between gap-3">
+              <span>First-run setup pending for administrator ({adminSetupEmail}).</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setMode('admin-claim');
+                  setError(null);
+                  setInfo(null);
+                }}
+                className="shrink-0 px-3 py-1.5 rounded-lg bg-[#2F5241] text-white font-semibold hover:bg-[#244032] cursor-pointer"
+              >
+                Set Password
+              </button>
+            </div>
+          )}
 
           {error && (
             <div
@@ -272,7 +328,7 @@ export function AuthPage() {
               <p>{info}</p>
               {sandboxCodeHint && (
                 <p className="mt-1 font-mono font-semibold">
-                  Sandbox OTP: {sandboxCodeHint}
+                  Verification code: {sandboxCodeHint}
                 </p>
               )}
             </div>
@@ -317,6 +373,7 @@ export function AuthPage() {
                   id="login-password"
                   type="password"
                   required
+                  maxLength={128}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="••••••••"
@@ -331,29 +388,6 @@ export function AuthPage() {
               >
                 {loading ? t.common.loading : t.auth.signInButton}
               </button>
-
-              <div className="flex flex-wrap gap-2 pt-1">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIdentifier('rahim@example.com');
-                    setPassword('DonorPass123!');
-                  }}
-                  className="text-xs px-3 py-1.5 rounded-lg border border-[#DDD8CC] bg-[#FAF8F4] text-[#43524A] hover:bg-[#EFECE4] cursor-pointer"
-                >
-                  {t.auth.demoQuickFill}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIdentifier('admin@smartzakat.org');
-                    setPassword('AdminPass123!');
-                  }}
-                  className="text-xs px-3 py-1.5 rounded-lg border border-[#DDD8CC] bg-[#FAF8F4] text-[#43524A] hover:bg-[#EFECE4] cursor-pointer"
-                >
-                  {t.auth.demoAdminQuickFill}
-                </button>
-              </div>
 
               <div className="flex items-center gap-3 py-1">
                 <div className="flex-1 h-px bg-[#E6E2D8]" />
@@ -461,7 +495,7 @@ export function AuthPage() {
                   type="tel"
                   value={phone}
                   onChange={(e) => setPhone(e.target.value)}
-                  placeholder="+8801711000000"
+                  placeholder="+8801700000000"
                   className="w-full px-4 py-3 rounded-xl border border-[#DDD8CC] bg-[#FAF8F4] text-sm focus:outline-none focus:ring-2 focus:ring-[#2F5241]"
                 />
               </div>
@@ -474,6 +508,7 @@ export function AuthPage() {
                   type="password"
                   required
                   minLength={8}
+                  maxLength={128}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   className="w-full px-4 py-3 rounded-xl border border-[#DDD8CC] bg-[#FAF8F4] text-sm focus:outline-none focus:ring-2 focus:ring-[#2F5241]"
@@ -548,7 +583,7 @@ export function AuthPage() {
                   required
                   value={phone}
                   onChange={(e) => setPhone(e.target.value)}
-                  placeholder="+8801711000001"
+                  placeholder="+8801700000000"
                   className="w-full px-4 py-3 rounded-xl border border-[#DDD8CC] bg-[#FAF8F4] text-sm focus:outline-none focus:ring-2 focus:ring-[#2F5241]"
                 />
               </div>
@@ -647,6 +682,7 @@ export function AuthPage() {
                       type="password"
                       required
                       minLength={8}
+                      maxLength={128}
                       value={newPassword}
                       onChange={(e) => setNewPassword(e.target.value)}
                       className="w-full px-4 py-3 rounded-xl border border-[#DDD8CC] bg-[#FAF8F4] text-sm focus:outline-none focus:ring-2 focus:ring-[#2F5241]"
@@ -662,6 +698,40 @@ export function AuthPage() {
                 </>
               )}
 
+              <button
+                type="button"
+                onClick={() => setMode('login')}
+                className="w-full py-2.5 text-sm font-medium text-[#2F5241] hover:underline cursor-pointer"
+              >
+                {t.auth.backToSignIn}
+              </button>
+            </form>
+          )}
+
+          {mode === 'admin-claim' && (
+            <form onSubmit={handleAdminClaimSubmit} className="space-y-4">
+              <div>
+                <label htmlFor="admin-claim-pw" className="block text-xs font-semibold text-[#3C4B42] mb-1.5">
+                  Administrator Password (min 8 characters)
+                </label>
+                <input
+                  id="admin-claim-pw"
+                  type="password"
+                  required
+                  minLength={8}
+                  maxLength={128}
+                  value={adminSetupPassword}
+                  onChange={(e) => setAdminSetupPassword(e.target.value)}
+                  className="w-full px-4 py-3 rounded-xl border border-[#DDD8CC] bg-[#FAF8F4] text-sm focus:outline-none focus:ring-2 focus:ring-[#2F5241]"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={loading}
+                className="w-full py-3 rounded-xl bg-[#2F5241] text-white text-sm font-semibold hover:bg-[#244032] disabled:opacity-60 cursor-pointer"
+              >
+                {loading ? t.common.loading : 'Complete Administrator Setup'}
+              </button>
               <button
                 type="button"
                 onClick={() => setMode('login')}

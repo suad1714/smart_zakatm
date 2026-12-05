@@ -108,7 +108,7 @@ export function ProofOfPaymentPage({ donationId }: { donationId: number }) {
           <div>
             <h2 className="text-xl font-bold text-[#1D2B24]">{t.receipt.successTitle}</h2>
             <p className="text-xs font-mono text-[#5C6B62] mt-1">
-              RECEIPT {receiptRef} {donation.isSandbox ? '· SANDBOX' : ''}
+              RECEIPT {receiptRef}
             </p>
           </div>
 

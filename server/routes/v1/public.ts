@@ -2,8 +2,16 @@ import { Router } from 'express';
 import { getDb } from '../../db/sqlite/client';
 import { getZakatConfigFromDb } from '../../db/sqlite/queries';
 import { verifyPublicCode } from '../../services/operations/operationsService';
+import { createRateLimiter } from '../../middleware/rateLimit';
+import { parsePaginationParam } from '../../lib/validation';
 
 const router = Router();
+
+const publicVerifyLimiter = createRateLimiter({
+  windowMs: 60 * 1000,
+  maxRequests: 30,
+  keyPrefix: 'public_verify',
+});
 
 router.get('/config', (_req, res) => {
   res.json({ config: getZakatConfigFromDb() });
@@ -89,8 +97,8 @@ router.get('/recipients', (req, res) => {
 router.get('/campaigns', (req, res) => {
   const db = getDb();
   const category = req.query.category ? String(req.query.category) : 'all';
-  const page = Math.max(1, Number(req.query.page || 1));
-  const limit = Math.min(50, Math.max(1, Number(req.query.limit || 20)));
+  const page = parsePaginationParam(req.query.page, 1, 1, 10_000);
+  const limit = parsePaginationParam(req.query.limit, 20, 1, 50);
   const offset = (page - 1) * limit;
 
   const where =
@@ -138,8 +146,8 @@ router.get('/campaigns', (req, res) => {
 router.get('/cases', (req, res) => {
   const db = getDb();
   const category = req.query.category ? String(req.query.category) : 'all';
-  const page = Math.max(1, Number(req.query.page || 1));
-  const limit = Math.min(50, Math.max(1, Number(req.query.limit || 20)));
+  const page = parsePaginationParam(req.query.page, 1, 1, 10_000);
+  const limit = parsePaginationParam(req.query.limit, 20, 1, 50);
   const offset = (page - 1) * limit;
 
   // BR-13: only hospital-verified cases are displayed; patient identity never shown
@@ -193,8 +201,18 @@ router.get('/cases', (req, res) => {
 });
 
 // Privacy-safe public verification for Volunteer IDs (VOL-*), Certificates (CERT-*), Blood Requests (BR-*), and Receipts (ZK-*/DN-*)
-router.get('/verify/:code', (req, res) => {
-  const result = verifyPublicCode(String(req.params.code || ''));
+router.get('/verify/:code', publicVerifyLimiter, (req, res) => {
+  const code = String(req.params.code || '').trim().toUpperCase();
+  if (!/^[A-Z0-9#-]{4,40}$/.test(code)) {
+    res.status(400).json({
+      error: {
+        code: 'INVALID_CODE_FORMAT',
+        message: 'Verification code format is invalid.',
+      },
+    });
+    return;
+  }
+  const result = verifyPublicCode(code);
   if (!result) {
     res.status(404).json({
       error: {

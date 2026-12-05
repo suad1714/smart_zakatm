@@ -22,6 +22,14 @@ import {
   generateZakatHistorySummaryPdf,
 } from '../../services/zakat/pdfService';
 import { logAuditEvent } from '../../services/auth/auditService';
+import {
+  ALLOWED_AUTOPAY_SCHEDULES,
+  InputValidationError,
+  parseFiniteNumber,
+  parsePaginationParam,
+  parsePositiveIntId,
+  validatePaymentMethod,
+} from '../../lib/validation';
 import { isCloudSqlConfigured } from '../../db/cloud/client.ts';
 import {
   recordDonationToCloudSql,
@@ -59,82 +67,90 @@ router.get('/calculations', (req: AuthenticatedRequest, res) => {
 });
 
 router.post('/calculations', async (req: AuthenticatedRequest, res) => {
-  const db = getDb();
-  const config = getZakatConfigFromDb();
-  const body = req.body ?? {};
+  try {
+    const db = getDb();
+    const config = getZakatConfigFromDb();
+    const body = req.body ?? {};
 
-  const result = calculateZakat(
-    {
-      cash: Number(body.cash || 0),
-      goldGrams: Number(body.goldGrams || 0),
-      silverGrams: Number(body.silverGrams || 0),
-      investments: Number(body.investments || 0),
-      businessAssets: Number(body.businessAssets || 0),
-      debts: Number(body.debts || 0),
-      heldFullLunarYear: Boolean(body.heldFullLunarYear),
-    },
-    config,
-  );
-
-  const now = new Date().toISOString();
-  const insert = db
-    .prepare(
-      `INSERT INTO zakat_calculations (
-        user_id, cash, gold_g, silver_g, investments, business_assets, debts,
-        zakatable_wealth, net_wealth, zakat_due, nisab_basis, nisab_threshold,
-        held_full_lunar_year, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    )
-    .run(
-      req.user!.id,
-      result.cash,
-      result.goldGrams,
-      result.silverGrams,
-      result.investments,
-      result.businessAssets,
-      result.debts,
-      result.zakatableWealth,
-      result.netWealth,
-      result.zakatDue,
-      result.nisabBasis,
-      result.nisabThresholdBdt,
-      result.heldFullLunarYear ? 1 : 0,
-      now,
+    const result = calculateZakat(
+      {
+        cash: parseFiniteNumber(body.cash, 'Cash', { min: 0, max: 1_000_000_000, defaultValue: 0 }),
+        goldGrams: parseFiniteNumber(body.goldGrams, 'Gold (grams)', { min: 0, max: 1_000_000, defaultValue: 0 }),
+        silverGrams: parseFiniteNumber(body.silverGrams, 'Silver (grams)', { min: 0, max: 10_000_000, defaultValue: 0 }),
+        investments: parseFiniteNumber(body.investments, 'Investments', { min: 0, max: 1_000_000_000, defaultValue: 0 }),
+        businessAssets: parseFiniteNumber(body.businessAssets, 'Business assets', { min: 0, max: 1_000_000_000, defaultValue: 0 }),
+        debts: parseFiniteNumber(body.debts, 'Debts', { min: 0, max: 1_000_000_000, defaultValue: 0 }),
+        heldFullLunarYear: Boolean(body.heldFullLunarYear),
+      },
+      config,
     );
 
-  if (isCloudSqlConfigured()) {
-    try {
-      await saveZakatCalculationToCloudSql(
-        `user:${req.user!.email.toLowerCase()}`,
-        req.user!.email,
-        req.user!.name,
-        {
-          cashBdt: result.cash,
-          goldGrams: result.goldGrams,
-          silverGrams: result.silverGrams,
-          investmentsBdt: result.investments,
-          businessAssetsBdt: result.businessAssets,
-          debtsBdt: result.debts,
-          netWealthBdt: result.netWealth,
-          zakatDueBdt: result.zakatDue,
-          nisabBasis: result.nisabBasis,
-          nisabThresholdBdt: result.nisabThresholdBdt,
-          heldFullLunarYear: result.heldFullLunarYear,
-        },
+    const now = new Date().toISOString();
+    const insert = db
+      .prepare(
+        `INSERT INTO zakat_calculations (
+          user_id, cash, gold_g, silver_g, investments, business_assets, debts,
+          zakatable_wealth, net_wealth, zakat_due, nisab_basis, nisab_threshold,
+          held_full_lunar_year, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        req.user!.id,
+        result.cash,
+        result.goldGrams,
+        result.silverGrams,
+        result.investments,
+        result.businessAssets,
+        result.debts,
+        result.zakatableWealth,
+        result.netWealth,
+        result.zakatDue,
+        result.nisabBasis,
+        result.nisabThresholdBdt,
+        result.heldFullLunarYear ? 1 : 0,
+        now,
       );
-    } catch (cloudErr) {
-      console.error('Cloud SQL calculation sync failed:', cloudErr);
-    }
-  }
 
-  res.status(201).json({
-    calculation: {
-      id: Number(insert.lastInsertRowid),
-      userId: req.user!.id,
-      ...result,
-      createdAt: now,
-    },
-  });
+    if (isCloudSqlConfigured()) {
+      try {
+        await saveZakatCalculationToCloudSql(
+          `user:${req.user!.email.toLowerCase()}`,
+          req.user!.email,
+          req.user!.name,
+          {
+            cashBdt: result.cash,
+            goldGrams: result.goldGrams,
+            silverGrams: result.silverGrams,
+            investmentsBdt: result.investments,
+            businessAssetsBdt: result.businessAssets,
+            debtsBdt: result.debts,
+            netWealthBdt: result.netWealth,
+            zakatDueBdt: result.zakatDue,
+            nisabBasis: result.nisabBasis,
+            nisabThresholdBdt: result.nisabThresholdBdt,
+            heldFullLunarYear: result.heldFullLunarYear,
+          },
+        );
+      } catch (cloudErr) {
+        console.error('Cloud SQL calculation sync failed:', cloudErr instanceof Error ? cloudErr.message : 'Unknown error');
+      }
+    }
+
+    res.status(201).json({
+      calculation: {
+        id: Number(insert.lastInsertRowid),
+        userId: req.user!.id,
+        ...result,
+        createdAt: now,
+      },
+    });
+  } catch (err) {
+    if (err instanceof InputValidationError) {
+      res.status(err.statusCode).json({ error: { code: err.code, message: err.message } });
+      return;
+    }
+    res.status(500).json({ error: { code: 'CALCULATION_ERROR', message: 'Unable to save Zakat calculation.' } });
+  }
 });
 
 router.get('/dashboard', (req: AuthenticatedRequest, res) => {
@@ -200,8 +216,8 @@ router.get('/dashboard', (req: AuthenticatedRequest, res) => {
 });
 
 router.get('/donations', (req: AuthenticatedRequest, res) => {
-  const page = Math.max(1, Number(req.query.page || 1));
-  const limit = Math.min(50, Math.max(1, Number(req.query.limit || 20)));
+  const page = parsePaginationParam(req.query.page, 1, 1, 10_000);
+  const limit = parsePaginationParam(req.query.limit, 20, 1, 50);
   const statusFilter = String(req.query.status || 'succeeded');
   const allDonations = loadUserDonations(req.user!.id);
   const filtered =
@@ -228,146 +244,198 @@ router.get('/donations', (req: AuthenticatedRequest, res) => {
 });
 
 router.get('/donations/:id', (req: AuthenticatedRequest, res) => {
-  const donationId = Number(req.params.id);
-  const donation = loadDonationById(donationId);
-  if (!donation) {
-    res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Receipt not found.' } });
-    return;
+  try {
+    const donationId = parsePositiveIntId(req.params.id, 'donation ID');
+    const donation = loadDonationById(donationId);
+    if (!donation) {
+      res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Receipt not found.' } });
+      return;
+    }
+    // BR-15: Only the receipt owner may view a private receipt
+    if (donation.userId !== req.user!.id) {
+      res.status(403).json({ error: { code: 'FORBIDDEN', message: 'Only the receipt owner may view this receipt.' } });
+      return;
+    }
+    res.json({ donation });
+  } catch (err) {
+    if (err instanceof InputValidationError) {
+      res.status(err.statusCode).json({ error: { code: err.code, message: err.message } });
+      return;
+    }
+    res.status(500).json({ error: { code: 'SERVER_ERROR', message: 'Unable to load receipt.' } });
   }
-  // BR-15: Only the receipt owner may view a private receipt
-  if (donation.userId !== req.user!.id) {
-    res.status(403).json({ error: { code: 'FORBIDDEN', message: 'Only the receipt owner may view this receipt.' } });
-    return;
-  }
-  res.json({ donation });
 });
 
 router.get('/donations/:id/pdf', async (req: AuthenticatedRequest, res) => {
-  const donationId = Number(req.params.id);
-  const donation = loadDonationById(donationId);
-  if (!donation || donation.status !== 'succeeded' || !donation.receipt) {
-    res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Verified receipt not found.' } });
-    return;
-  }
-  if (donation.userId !== req.user!.id) {
-    res.status(403).json({ error: { code: 'FORBIDDEN', message: 'Only the receipt owner may download this PDF.' } });
-    return;
-  }
+  try {
+    const donationId = parsePositiveIntId(req.params.id, 'donation ID');
+    const donation = loadDonationById(donationId);
+    if (!donation || donation.status !== 'succeeded' || !donation.receipt) {
+      res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Verified receipt not found.' } });
+      return;
+    }
+    if (donation.userId !== req.user!.id) {
+      res.status(403).json({ error: { code: 'FORBIDDEN', message: 'Only the receipt owner may download this PDF.' } });
+      return;
+    }
 
-  const pdfBuffer = await generateReceiptPdf(donation, req.user!.name, {
-    phone: req.user!.phone,
-    email: req.user!.email,
-  });
-  res.setHeader('Content-Type', 'application/pdf');
-  res.setHeader(
-    'Content-Disposition',
-    `attachment; filename="SmartZakat-Receipt-${donation.receipt.receiptRef}.pdf"`,
-  );
-  res.send(pdfBuffer);
+    const pdfBuffer = await generateReceiptPdf(donation, req.user!.name, {
+      phone: req.user!.phone,
+      email: req.user!.email,
+    });
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="SmartZakat-Receipt-${donation.receipt.receiptRef}.pdf"`,
+    );
+    res.send(pdfBuffer);
+  } catch (err) {
+    if (err instanceof InputValidationError) {
+      res.status(err.statusCode).json({ error: { code: err.code, message: err.message } });
+      return;
+    }
+    res.status(500).json({ error: { code: 'PDF_ERROR', message: 'Unable to generate receipt PDF.' } });
+  }
 });
 
 router.get('/statements/yearly/:year/pdf', async (req: AuthenticatedRequest, res) => {
-  const year = Number(req.params.year) || new Date().getUTCFullYear();
-  const donations = loadUserDonations(req.user!.id);
-  const zakatOnly = filterYearlyZakatStatement(donations, year);
+  try {
+    const year = parseFiniteNumber(req.params.year, 'Statement year', { min: 2020, max: 2100 });
+    const donations = loadUserDonations(req.user!.id);
+    const zakatOnly = filterYearlyZakatStatement(donations, Math.trunc(year));
 
-  const pdfBuffer = await generateYearlyZakatStatementPdf(zakatOnly, year, req.user!.name, {
-    phone: req.user!.phone,
-    email: req.user!.email,
-  });
-  res.setHeader('Content-Type', 'application/pdf');
-  res.setHeader(
-    'Content-Disposition',
-    `attachment; filename="SmartZakat-Statement-${year}.pdf"`,
-  );
-  res.send(pdfBuffer);
+    const pdfBuffer = await generateYearlyZakatStatementPdf(zakatOnly, Math.trunc(year), req.user!.name, {
+      phone: req.user!.phone,
+      email: req.user!.email,
+    });
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="SmartZakat-Statement-${Math.trunc(year)}.pdf"`,
+    );
+    res.send(pdfBuffer);
+  } catch (err) {
+    if (err instanceof InputValidationError) {
+      res.status(err.statusCode).json({ error: { code: err.code, message: err.message } });
+      return;
+    }
+    res.status(500).json({ error: { code: 'PDF_ERROR', message: 'Unable to generate yearly statement PDF.' } });
+  }
 });
 
 router.get('/zakat-history/pdf', async (req: AuthenticatedRequest, res) => {
-  const rawScope = String(req.query.scope || 'all').toLowerCase();
-  const scope: ZakatHistoryExportScope =
-    rawScope === 'year' || rawScope === 'custom' ? rawScope : 'all';
-  const year = req.query.year ? Number(req.query.year) : undefined;
-  const fromDate = typeof req.query.from === 'string' ? req.query.from.trim() : undefined;
-  const toDate = typeof req.query.to === 'string' ? req.query.to.trim() : undefined;
+  try {
+    const rawScope = String(req.query.scope || 'all').toLowerCase();
+    const scope: ZakatHistoryExportScope =
+      rawScope === 'year' || rawScope === 'custom' ? rawScope : 'all';
+    const year = req.query.year ? Number(req.query.year) : undefined;
+    const fromDate = typeof req.query.from === 'string' ? req.query.from.trim() : undefined;
+    const toDate = typeof req.query.to === 'string' ? req.query.to.trim() : undefined;
 
-  const validationError = validateZakatHistoryFilter({ scope, year, fromDate, toDate });
-  if (validationError) {
-    res.status(400).json({ error: { code: 'INVALID_FILTER', message: validationError } });
-    return;
-  }
+    const validationError = validateZakatHistoryFilter({ scope, year, fromDate, toDate });
+    if (validationError) {
+      res.status(400).json({ error: { code: 'INVALID_FILTER', message: validationError } });
+      return;
+    }
 
-  const db = getDb();
-  const donations = loadUserDonations(req.user!.id);
-  const latestCalcRow = db
-    .prepare(
-      `SELECT zakat_due, net_wealth, nisab_basis, nisab_threshold, created_at
-       FROM zakat_calculations
-       WHERE user_id = ?
-       ORDER BY id DESC LIMIT 1`,
-    )
-    .get(req.user!.id) as Record<string, unknown> | undefined;
+    const db = getDb();
+    const donations = loadUserDonations(req.user!.id);
+    const latestCalcRow = db
+      .prepare(
+        `SELECT zakat_due, net_wealth, nisab_basis, nisab_threshold, created_at
+         FROM zakat_calculations
+         WHERE user_id = ?
+         ORDER BY id DESC LIMIT 1`,
+      )
+      .get(req.user!.id) as Record<string, unknown> | undefined;
 
-  const latestCalc = latestCalcRow
-    ? {
-        zakatDue: Number(latestCalcRow.zakat_due || 0),
-        netWealth: Number(latestCalcRow.net_wealth || 0),
-        nisabBasis: String(latestCalcRow.nisab_basis || 'silver'),
-        nisabThresholdBdt: Number(latestCalcRow.nisab_threshold || 0),
-        createdAt: String(latestCalcRow.created_at || ''),
-      }
-    : null;
+    const latestCalc = latestCalcRow
+      ? {
+          zakatDue: Number(latestCalcRow.zakat_due || 0),
+          netWealth: Number(latestCalcRow.net_wealth || 0),
+          nisabBasis: String(latestCalcRow.nisab_basis || 'silver'),
+          nisabThresholdBdt: Number(latestCalcRow.nisab_threshold || 0),
+          createdAt: String(latestCalcRow.created_at || ''),
+        }
+      : null;
 
-  const summary = buildZakatHistorySummary(donations, latestCalc, {
-    scope,
-    year,
-    fromDate,
-    toDate,
-  });
-
-  const pdfBuffer = await generateZakatHistorySummaryPdf(summary, req.user!.name, {
-    phone: req.user!.phone,
-    email: req.user!.email,
-  });
-
-  logAuditEvent({
-    actorUserId: req.user!.id,
-    action: 'ZAKAT_HISTORY_PDF_EXPORTED',
-    entityType: 'zakat_history_summary',
-    details: {
+    const summary = buildZakatHistorySummary(donations, latestCalc, {
       scope,
-      periodCode: summary.periodCode,
-      transactionCount: summary.transactionCount,
-      totalZakatPaidBdt: summary.totalZakatPaidBdt,
-    },
-  });
+      year,
+      fromDate,
+      toDate,
+    });
 
-  res.setHeader('Content-Type', 'application/pdf');
-  res.setHeader(
-    'Content-Disposition',
-    `attachment; filename="Manobshetu-Zakat-History-${summary.filenameSlug}.pdf"`,
-  );
-  res.send(pdfBuffer);
+    const pdfBuffer = await generateZakatHistorySummaryPdf(summary, req.user!.name, {
+      phone: req.user!.phone,
+      email: req.user!.email,
+    });
+
+    logAuditEvent({
+      actorUserId: req.user!.id,
+      action: 'ZAKAT_HISTORY_PDF_EXPORTED',
+      entityType: 'zakat_history_summary',
+      details: {
+        scope,
+        periodCode: summary.periodCode,
+        transactionCount: summary.transactionCount,
+        totalZakatPaidBdt: summary.totalZakatPaidBdt,
+      },
+    });
+
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="Manobshetu-Zakat-History-${summary.filenameSlug}.pdf"`,
+    );
+    res.send(pdfBuffer);
+  } catch {
+    res.status(500).json({ error: { code: 'PDF_ERROR', message: 'Unable to export Zakat history PDF.' } });
+  }
 });
 
 router.post('/donations/checkout', (req: AuthenticatedRequest, res) => {
   try {
     const body = req.body ?? {};
+    const amountBdt = parseFiniteNumber(body.amountBdt, 'Donation amount', { min: 100, max: 100_000_000 });
+    const paymentMethod = validatePaymentMethod(body.paymentMethod || 'bkash');
+    const planId = body.planId !== undefined && body.planId !== null && body.planId !== ''
+      ? parsePositiveIntId(body.planId, 'Ramadan plan ID')
+      : null;
+
+    const db = getDb();
+    if (planId !== null) {
+      const ownPlan = db
+        .prepare('SELECT id FROM ramadan_plans WHERE id = ? AND user_id = ?')
+        .get(planId, req.user!.id);
+      if (!ownPlan) {
+        res.status(403).json({
+          error: { code: 'FORBIDDEN', message: 'You cannot link a donation to another user’s Ramadan plan.' },
+        });
+        return;
+      }
+    }
+
+    if (body.autoPaySchedule !== undefined && body.autoPaySchedule !== null && body.autoPaySchedule !== '') {
+      if (!(ALLOWED_AUTOPAY_SCHEDULES as readonly string[]).includes(String(body.autoPaySchedule))) {
+        throw new InputValidationError('INVALID_SCHEDULE', 'Unsupported Auto-Pay schedule.');
+      }
+    }
+
     const result = initiateDonationCheckout({
       userId: req.user!.id,
       type: body.type === 'donation' ? 'donation' : 'zakat',
-      amountBdt: Number(body.amountBdt),
+      amountBdt,
       anonymous: Boolean(body.anonymous),
       recurring: Boolean(body.recurring),
-      paymentMethod: body.paymentMethod || 'bkash',
+      paymentMethod,
       idempotencyKey: String(body.idempotencyKey || ''),
-      planId: body.planId ? Number(body.planId) : null,
+      planId,
       allocations: Array.isArray(body.allocations) ? body.allocations : [],
     });
 
     // Optional Auto-Pay enrollment when requested
     if (body.autoPaySchedule && !result.isDuplicate) {
-      const db = getDb();
       const nextRun = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
       db.prepare(
         `INSERT INTO auto_pay_plans (
@@ -377,9 +445,9 @@ router.post('/donations/checkout', (req: AuthenticatedRequest, res) => {
       ).run(
         req.user!.id,
         body.autoPaySchedule === 'monthly' ? 'Monthly Giving' : 'Ramadan 2027',
-        Math.round(Number(body.amountBdt)),
+        Math.round(amountBdt),
         String(body.autoPaySchedule),
-        body.paymentMethod || 'bkash',
+        paymentMethod,
         nextRun,
         JSON.stringify(body.allocations || []),
         new Date().toISOString(),
@@ -388,12 +456,16 @@ router.post('/donations/checkout', (req: AuthenticatedRequest, res) => {
         actorUserId: req.user!.id,
         action: 'AUTOPAY_ENROLLED',
         entityType: 'auto_pay_plan',
-        details: { amountBdt: Number(body.amountBdt), schedule: body.autoPaySchedule },
+        details: { amountBdt, schedule: body.autoPaySchedule },
       });
     }
 
     res.status(201).json(result);
   } catch (err) {
+    if (err instanceof InputValidationError) {
+      res.status(err.statusCode).json({ error: { code: err.code, message: err.message } });
+      return;
+    }
     if (err instanceof PaymentError) {
       res.status(err.statusCode).json({ error: { code: err.code, message: err.message } });
       return;
@@ -414,8 +486,9 @@ router.post('/donations/sandbox-confirm', async (req: AuthenticatedRequest, res)
       return;
     }
 
-    const { donationId, providerReference, outcome, webhookPayload, webhookSignature } = req.body ?? {};
-    const donation = loadDonationById(Number(donationId));
+    const { donationId: rawDonationId, providerReference, outcome, webhookPayload, webhookSignature } = req.body ?? {};
+    const donationId = parsePositiveIntId(rawDonationId, 'donation ID');
+    const donation = loadDonationById(donationId);
     if (!donation || donation.userId !== req.user!.id) {
       res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Pending donation not found.' } });
       return;
@@ -454,7 +527,7 @@ router.post('/donations/sandbox-confirm', async (req: AuthenticatedRequest, res)
         : 'failed';
 
     const finalized = processVerifiedPaymentCallback({
-      donationId: Number(donationId),
+      donationId,
       providerReference: String(providerReference || donation.providerReference || ''),
       outcome: validOutcome,
       actorUserId: req.user!.id,
@@ -477,12 +550,16 @@ router.post('/donations/sandbox-confirm', async (req: AuthenticatedRequest, res)
           },
         );
       } catch (cloudErr) {
-        console.error('Cloud SQL donation sync failed:', cloudErr);
+        console.error('Cloud SQL donation sync failed:', cloudErr instanceof Error ? cloudErr.message : 'Unknown error');
       }
     }
 
     res.json(finalized);
   } catch (err) {
+    if (err instanceof InputValidationError) {
+      res.status(err.statusCode).json({ error: { code: err.code, message: err.message } });
+      return;
+    }
     if (err instanceof PaymentError) {
       res.status(err.statusCode).json({ error: { code: err.code, message: err.message } });
       return;

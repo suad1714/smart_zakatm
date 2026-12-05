@@ -145,7 +145,7 @@ export function BloodDirectoryAndCampsSection({
               type="text"
               value={trackCode}
               onChange={(e) => setTrackCode(e.target.value)}
-              placeholder="Track ID (e.g. BR-1001)"
+              placeholder="Track ID (e.g. BR-XXXX)"
               aria-label="Track Blood Request ID"
               className="flex-1 sm:w-48 px-3 py-2 rounded-xl border border-[#DDD8CC] bg-[#FAF8F4] text-xs font-mono uppercase"
             />
@@ -225,6 +225,9 @@ export function BloodDirectoryAndCampsSection({
           </div>
         )}
 
+        {camps.length === 0 ? (
+          <p className="text-xs text-[#5C6B62]">No upcoming blood donation camps scheduled right now.</p>
+        ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {camps.map((c) => (
             <div
@@ -274,6 +277,7 @@ export function BloodDirectoryAndCampsSection({
             </div>
           ))}
         </div>
+        )}
       </section>
 
       {/* Verified Hospital & Blood Bank Directory */}

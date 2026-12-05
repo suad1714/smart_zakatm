@@ -476,36 +476,6 @@ export function DashboardPage() {
     }
   };
 
-  const handleSimulateAutoPayNotice = async (plan: AutoPayPlan) => {
-    setApError(null);
-    setApBusy(true);
-    try {
-      const res = await apiRequest<{ noticeMessage: string }>(
-        `/api/v1/autopay/${plan.id}/simulate-notice`,
-        { method: 'POST' },
-      );
-      setApNotice(res.noticeMessage);
-      await loadDashboardData();
-    } catch (err) {
-      setApError(err instanceof ApiError ? err.message : 'Unable to send advance notice.');
-    } finally {
-      setApBusy(false);
-    }
-  };
-
-  const handleSimulateAutoPayFailure = async (plan: AutoPayPlan) => {
-    setApError(null);
-    setApBusy(true);
-    try {
-      await apiRequest(`/api/v1/autopay/${plan.id}/simulate-failure`, { method: 'POST' });
-      await loadDashboardData();
-    } catch (err) {
-      setApError(err instanceof ApiError ? err.message : 'Max retries reached.');
-    } finally {
-      setApBusy(false);
-    }
-  };
-
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
     setProfileMessage(null);
@@ -575,7 +545,6 @@ export function DashboardPage() {
                 <p className="text-xs text-[#5C6B62] mt-0.5">
                   {row.paymentMethod.replace('_', ' ').toUpperCase()} · {row.allocations.length}{' '}
                   {language === 'bn' ? 'টি বণ্টন' : row.allocations.length === 1 ? 'allocation' : 'allocations'}
-                  {row.isSandbox ? ' · Sandbox' : ''}
                 </p>
               </div>
               <span className="text-xs font-medium px-2.5 py-1 rounded-md bg-[#EAF0EC] text-[#2F5241]">
@@ -1203,7 +1172,7 @@ export function DashboardPage() {
                 <h2 className="text-lg font-semibold text-[#1D2B24]">{t.dashboard.autoPayTitle}</h2>
                 <p className="text-xs text-[#5C6B62] mt-0.5">
                   {language === 'bn'
-                    ? 'নির্ধারিত পেমেন্ট পরিচালনা করুন, বিরতি দিন অথবা ৩ দিনের আগাম নোটিশ পরীক্ষা করুন।'
+                    ? '৩ দিনের আগাম নোটিশসহ আপনার নির্ধারিত পেমেন্ট পরিচালনা, বিরতি বা বাতিল করুন।'
                     : 'Review, pause, edit, or cancel scheduled contributions with 3-day advance notice.'}
                 </p>
               </div>
@@ -1349,25 +1318,7 @@ export function DashboardPage() {
                       </div>
                     </div>
 
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                      <div className="flex flex-wrap gap-2">
-                        <button
-                          type="button"
-                          disabled={apBusy}
-                          onClick={() => handleSimulateAutoPayNotice(activeAutoPayPlan)}
-                          className="text-xs px-3 py-1.5 rounded-lg border border-[#DDD8CC] bg-[#FAF8F4] text-[#43524A] cursor-pointer"
-                        >
-                          Send 3-day advance notice
-                        </button>
-                        <button
-                          type="button"
-                          disabled={apBusy}
-                          onClick={() => handleSimulateAutoPayFailure(activeAutoPayPlan)}
-                          className="text-xs px-3 py-1.5 rounded-lg border border-[#DDD8CC] bg-[#FAF8F4] text-[#43524A] cursor-pointer"
-                        >
-                          Test retry limit ({activeAutoPayPlan.failedAttempts}/{activeAutoPayPlan.maxRetries})
-                        </button>
-                      </div>
+                    <div className="flex flex-wrap items-center justify-end gap-3">
                       <div className="flex items-center gap-2">
                         <button
                           type="button"

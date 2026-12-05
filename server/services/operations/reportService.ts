@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import PDFDocument from 'pdfkit';
 import { getDb } from '../../db/sqlite/client';
+import { sanitizeCsvCell } from '../../lib/validation';
 
 const BRAND = {
   forest: '#2F5241',
@@ -73,11 +74,7 @@ function formatBdtNum(amount: number): string {
  * Neutralizes spreadsheet formula injection (=, +, -, @, tab, CR) and quotes RFC-4180 CSV cells.
  */
 export function escapeCsvCell(value: unknown): string {
-  let s = String(value ?? '');
-  if (/^[=+\-@\t\r]/.test(s)) {
-    s = `'${s}`;
-  }
-  return `"${s.replace(/"/g, '""')}"`;
+  return sanitizeCsvCell(value);
 }
 
 export interface StructuredCsvOptions {

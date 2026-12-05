@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { HeartHandshake } from 'lucide-react';
+import { isSafeWebUrl } from '../lib/urlSafety';
 
 interface SafeImageProps {
   src: string;
@@ -9,8 +10,9 @@ interface SafeImageProps {
 
 export function SafeImage({ src, alt, className = '' }: SafeImageProps) {
   const [failed, setFailed] = useState(false);
+  const safeSrc = src && isSafeWebUrl(src, { allowRelativePath: true }) ? src.trim() : '';
 
-  if (failed || !src) {
+  if (failed || !safeSrc) {
     return (
       <div
         role="img"
@@ -25,7 +27,7 @@ export function SafeImage({ src, alt, className = '' }: SafeImageProps) {
 
   return (
     <img
-      src={src}
+      src={safeSrc}
       alt={alt}
       referrerPolicy="no-referrer"
       onError={() => setFailed(true)}

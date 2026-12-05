@@ -7,6 +7,11 @@ import {
 } from '../../middleware/auth';
 import { createRateLimiter } from '../../middleware/rateLimit';
 import {
+  InputValidationError,
+  parsePaginationParam,
+  parsePositiveIntId,
+} from '../../lib/validation';
+import {
   BloodServiceError,
   confirmCompletedDonationByCoordinator,
   correctDonationRecordByAdmin,
@@ -48,6 +53,10 @@ const writeLimiter = createRateLimiter({
 });
 
 function handleErr(res: Response, err: unknown, fallback: string) {
+  if (err instanceof InputValidationError) {
+    res.status(err.statusCode).json({ error: { code: err.code, message: err.message } });
+    return;
+  }
   if (err instanceof BloodServiceError || err instanceof OperationsServiceError) {
     res.status(err.status).json({ error: { code: err.code, message: err.message } });
     return;
@@ -66,8 +75,8 @@ router.get('/donors/search', (req: AuthenticatedRequest, res) => {
       upazila: typeof req.query.upazila === 'string' ? req.query.upazila : undefined,
       area: typeof req.query.area === 'string' ? req.query.area : undefined,
       availability: typeof req.query.availability === 'string' ? req.query.availability : undefined,
-      page: req.query.page ? Number(req.query.page) : 1,
-      limit: req.query.limit ? Number(req.query.limit) : 12,
+      page: parsePaginationParam(req.query.page, 1, 1, 10_000),
+      limit: parsePaginationParam(req.query.limit, 12, 1, 50),
     });
     res.json(result);
   } catch (err) {
@@ -103,7 +112,10 @@ router.post('/donor/register', requireAuth, writeLimiter, (req: AuthenticatedReq
 
 router.patch('/donor/profile', requireAuth, writeLimiter, (req: AuthenticatedRequest, res) => {
   try {
-    const targetId = req.body?.profileId !== undefined ? Number(req.body.profileId) : null;
+    const targetId =
+      req.body?.profileId !== undefined && req.body?.profileId !== null && req.body?.profileId !== ''
+        ? parsePositiveIntId(req.body.profileId, 'donor profile ID')
+        : null;
     const profile = updateBloodDonorProfile(req.user!.id, targetId, req.body ?? {});
     res.json({ profile });
   } catch (err) {
@@ -118,9 +130,10 @@ router.post(
   writeLimiter,
   (req: AuthenticatedRequest, res) => {
     try {
+      const contactRequestId = parsePositiveIntId(req.params.id, 'contact request ID');
       const contactRequest = respondToContactRequestByDonor(
         req.user!.id,
-        Number(req.params.id),
+        contactRequestId,
         req.body ?? {},
       );
       res.json({ contactRequest });
@@ -150,9 +163,10 @@ router.get('/requests/mine', requireAuth, (req: AuthenticatedRequest, res) => {
 
 router.patch('/requests/:id', requireAuth, writeLimiter, (req: AuthenticatedRequest, res) => {
   try {
+    const requestId = parsePositiveIntId(req.params.id, 'blood request ID');
     const request = updateBloodRequestByRequester(
       req.user!.id,
-      Number(req.params.id),
+      requestId,
       req.body ?? {},
     );
     res.json({ request });
@@ -166,8 +180,8 @@ router.post('/contact-requests', requireAuth, writeLimiter, (req: AuthenticatedR
   try {
     const isCoord = userHasCapability(req.user, 'blood_coordinator');
     const contactRequest = sendDonorContactRequest(req.user!.id, isCoord, {
-      bloodRequestId: Number(req.body?.bloodRequestId),
-      donorId: Number(req.body?.donorId),
+      bloodRequestId: parsePositiveIntId(req.body?.bloodRequestId, 'blood request ID'),
+      donorId: parsePositiveIntId(req.body?.donorId, 'donor ID'),
       note: req.body?.note,
     });
     res.status(201).json({ contactRequest });
@@ -186,8 +200,8 @@ router.get(
       const overview = getBloodAdminOverview({
         bloodGroup: typeof req.query.bloodGroup === 'string' ? req.query.bloodGroup : undefined,
         district: typeof req.query.district === 'string' ? req.query.district : undefined,
-        page: req.query.page ? Number(req.query.page) : 1,
-        limit: req.query.limit ? Number(req.query.limit) : 20,
+        page: parsePaginationParam(req.query.page, 1, 1, 10_000),
+        limit: parsePaginationParam(req.query.limit, 20, 1, 50),
       });
       res.json(overview);
     } catch (err) {
@@ -202,9 +216,10 @@ router.patch(
   writeLimiter,
   (req: AuthenticatedRequest, res) => {
     try {
+      const donorId = parsePositiveIntId(req.params.id, 'donor ID');
       const profile = updateDonorVerificationByAdmin(
         req.user!.id,
-        Number(req.params.id),
+        donorId,
         req.body?.verificationStatus,
       );
       res.json({ profile });
@@ -220,9 +235,10 @@ router.patch(
   writeLimiter,
   (req: AuthenticatedRequest, res) => {
     try {
+      const requestId = parsePositiveIntId(req.params.id, 'blood request ID');
       const request = reviewBloodRequestByCoordinator(
         req.user!.id,
-        Number(req.params.id),
+        requestId,
         req.body ?? {},
       );
       res.json({ request });
@@ -237,8 +253,9 @@ router.get(
   requireCapability('blood_coordinator'),
   (req: AuthenticatedRequest, res) => {
     try {
+      const requestId = parsePositiveIntId(req.params.id, 'blood request ID');
       const includeCompatible = req.query.includeCompatible !== 'false';
-      res.json(findMatchingDonorsForRequest(Number(req.params.id), includeCompatible));
+      res.json(findMatchingDonorsForRequest(requestId, includeCompatible));
     } catch (err) {
       handleErr(res, err, 'Unable to find matching donors.');
     }
@@ -265,9 +282,10 @@ router.patch(
   writeLimiter,
   (req: AuthenticatedRequest, res) => {
     try {
+      const recordId = parsePositiveIntId(req.params.id, 'donation record ID');
       const record = correctDonationRecordByAdmin(
         req.user!.id,
-        Number(req.params.id),
+        recordId,
         req.body ?? {},
       );
       res.json({ record });
@@ -322,7 +340,8 @@ router.get('/camps', (req: AuthenticatedRequest, res) => {
 
 router.post('/camps/:id/register', requireAuth, writeLimiter, (req: AuthenticatedRequest, res) => {
   try {
-    const camp = registerForBloodCamp(req.user!.id, Number(req.params.id), req.body ?? {});
+    const campId = parsePositiveIntId(req.params.id, 'camp ID');
+    const camp = registerForBloodCamp(req.user!.id, campId, req.body ?? {});
     res.status(201).json({ camp });
   } catch (err) {
     handleErr(res, err, 'Unable to register for blood donation camp.');

@@ -738,20 +738,24 @@ export function AdminOverviewPage() {
                           View all
                         </button>
                       </div>
-                      {data.campaignWatch.slice(0, 3).map((c) => (
-                        <div key={c.id} className="space-y-1.5">
-                          <div className="flex justify-between text-xs font-semibold text-[#1D2B24]">
-                            <span>{c.title}</span>
-                            <span className="tabular-nums">{c.percentFunded}% funded</span>
+                      {data.campaignWatch.length === 0 ? (
+                        <p className="text-xs text-[#5C6B62] py-2">No active campaigns configured yet.</p>
+                      ) : (
+                        data.campaignWatch.slice(0, 3).map((c) => (
+                          <div key={c.id} className="space-y-1.5">
+                            <div className="flex justify-between text-xs font-semibold text-[#1D2B24]">
+                              <span>{c.title}</span>
+                              <span className="tabular-nums">{c.percentFunded}% funded</span>
+                            </div>
+                            <div className="h-2 rounded-full bg-[#EFECE4] overflow-hidden">
+                              <div
+                                className="h-full bg-[#5F7E6D] rounded-full"
+                                style={{ width: `${c.percentFunded}%` }}
+                              />
+                            </div>
                           </div>
-                          <div className="h-2 rounded-full bg-[#EFECE4] overflow-hidden">
-                            <div
-                              className="h-full bg-[#5F7E6D] rounded-full"
-                              style={{ width: `${c.percentFunded}%` }}
-                            />
-                          </div>
-                        </div>
-                      ))}
+                        ))
+                      )}
                     </div>
                   </div>
                 </div>
@@ -939,32 +943,36 @@ export function AdminOverviewPage() {
                       {(data.allCampaigns ?? data.campaignWatch).length} campaigns
                     </span>
                   </div>
-                  <div className="divide-y divide-[#EFECE4]">
-                    {(data.allCampaigns ?? data.campaignWatch).map((c) => (
-                      <div key={c.id} className="py-4 space-y-2">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div>
-                            <p className="font-semibold text-[#1D2B24]">{c.title}</p>
-                            <p className="text-xs text-[#5C6B62] capitalize">
-                              {c.category || 'medical'} ·{' '}
-                              <span className="tabular-nums">
-                                {formatBdt(c.raisedBdt, language)} raised of {formatBdt(c.goalBdt, language)}
-                              </span>
-                            </p>
+                  {(data.allCampaigns ?? data.campaignWatch).length === 0 ? (
+                    <p className="text-sm text-[#5C6B62] py-4">No verified campaigns available yet.</p>
+                  ) : (
+                    <div className="divide-y divide-[#EFECE4]">
+                      {(data.allCampaigns ?? data.campaignWatch).map((c) => (
+                        <div key={c.id} className="py-4 space-y-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div>
+                              <p className="font-semibold text-[#1D2B24]">{c.title}</p>
+                              <p className="text-xs text-[#5C6B62] capitalize">
+                                {c.category || 'medical'} ·{' '}
+                                <span className="tabular-nums">
+                                  {formatBdt(c.raisedBdt, language)} raised of {formatBdt(c.goalBdt, language)}
+                                </span>
+                              </p>
+                            </div>
+                            <span className="text-xs font-bold tabular-nums px-2.5 py-1 rounded-md bg-[#EAF0EC] text-[#2F5241]">
+                              {c.percentFunded}% funded
+                            </span>
                           </div>
-                          <span className="text-xs font-bold tabular-nums px-2.5 py-1 rounded-md bg-[#EAF0EC] text-[#2F5241]">
-                            {c.percentFunded}% funded
-                          </span>
+                          <div className="h-2 rounded-full bg-[#EFECE4] overflow-hidden">
+                            <div
+                              className="h-full bg-[#2F5241] rounded-full"
+                              style={{ width: `${c.percentFunded}%` }}
+                            />
+                          </div>
                         </div>
-                        <div className="h-2 rounded-full bg-[#EFECE4] overflow-hidden">
-                          <div
-                            className="h-full bg-[#2F5241] rounded-full"
-                            style={{ width: `${c.percentFunded}%` }}
-                          />
-                        </div>
-                      </div>
-                    ))}
-                  </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
                 <div className="bg-white border border-[#E6E2D8] rounded-2xl p-6 space-y-4">

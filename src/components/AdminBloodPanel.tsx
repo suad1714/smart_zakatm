@@ -315,7 +315,12 @@ export function AdminBloodPanel() {
       {/* BLOOD REQUESTS QUEUE */}
       {tab === 'requests' && data && (
         <div className="space-y-3">
-          {data.requests.map((r) => (
+          {data.requests.length === 0 ? (
+            <p className="bg-white border border-[#E6E2D8] rounded-2xl p-6 text-xs text-[#5C6B62]">
+              No blood donation requests have been submitted yet.
+            </p>
+          ) : (
+          data.requests.map((r) => (
             <div
               key={r.id}
               className="bg-white border border-[#E6E2D8] rounded-2xl p-4 space-y-3 text-xs"
@@ -403,7 +408,8 @@ export function AdminBloodPanel() {
                 </div>
               </div>
             </div>
-          ))}
+          ))
+          )}
         </div>
       )}
 
@@ -443,7 +449,14 @@ export function AdminBloodPanel() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#EFECE4]">
-                {data.donors.map((d) => (
+                {data.donors.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} className="py-8 text-center text-[#5C6B62]">
+                      No registered blood donors found yet.
+                    </td>
+                  </tr>
+                ) : (
+                data.donors.map((d) => (
                   <tr key={d.id}>
                     <td className="py-3 px-3">
                       <p className="font-semibold text-[#1D2B24]">
@@ -494,7 +507,8 @@ export function AdminBloodPanel() {
                       </button>
                     </td>
                   </tr>
-                ))}
+                ))
+                )}
               </tbody>
             </table>
           </div>

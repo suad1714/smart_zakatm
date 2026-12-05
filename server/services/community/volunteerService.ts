@@ -19,6 +19,7 @@ import {
   VolunteerStatus,
 } from '../../../src/domain/volunteer';
 import { createNotification, recordAuditLog } from '../operations/notificationService';
+import { isSafeWebUrl, sanitizeCsvCell } from '../../lib/validation';
 
 export class VolunteerServiceError extends Error {
   constructor(
@@ -162,6 +163,15 @@ export function registerVolunteer(
     );
   }
 
+  const rawPictureUrl = input.profilePictureUrl?.trim() || '';
+  if (rawPictureUrl && !isSafeWebUrl(rawPictureUrl, { allowRelativePath: true })) {
+    throw new VolunteerServiceError(
+      'INVALID_URL',
+      'Profile picture URL must use https://, http://, or a valid internal asset path.',
+      400,
+    );
+  }
+
   const now = new Date().toISOString();
   const code = generateVolunteerCode();
 
@@ -189,7 +199,7 @@ export function registerVolunteer(
         (input.availableTimes ?? '').trim(),
         (input.emergencyContact ?? '').trim(),
         (input.intro ?? '').trim(),
-        input.profilePictureUrl?.trim() || null,
+        rawPictureUrl || null,
         now,
         now,
       );
@@ -242,6 +252,19 @@ export function updateVolunteerProfile(
     );
   }
 
+  let nextPictureUrl = existing.profilePictureUrl;
+  if (input.profilePictureUrl !== undefined) {
+    const rawPic = input.profilePictureUrl?.trim() || '';
+    if (rawPic && !isSafeWebUrl(rawPic, { allowRelativePath: true })) {
+      throw new VolunteerServiceError(
+        'INVALID_URL',
+        'Profile picture URL must use https://, http://, or a valid internal asset path.',
+        400,
+      );
+    }
+    nextPictureUrl = rawPic || null;
+  }
+
   const now = new Date().toISOString();
   db.prepare(
     `UPDATE volunteer_profiles SET
@@ -261,9 +284,7 @@ export function updateVolunteerProfile(
     input.availableTimes !== undefined ? input.availableTimes.trim() : existing.availableTimes,
     input.emergencyContact !== undefined ? input.emergencyContact.trim() : existing.emergencyContact,
     input.intro !== undefined ? input.intro.trim() : existing.intro,
-    input.profilePictureUrl !== undefined
-      ? input.profilePictureUrl?.trim() || null
-      : existing.profilePictureUrl,
+    nextPictureUrl,
     now,
     existing.id,
     userId,
@@ -1436,7 +1457,6 @@ export function exportVolunteersCsv(): string {
     )
     .all() as Record<string, unknown>[];
 
-  const esc = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
   const header = [
     'Volunteer ID',
     'Full Name',
@@ -1448,6 +1468,7 @@ export function exportVolunteersCsv(): string {
     'Status',
     'Approved Hours',
   ].join(',');
+
   const lines = rows.map((r) =>
     [
       r.volunteer_code,
@@ -1460,7 +1481,7 @@ export function exportVolunteersCsv(): string {
       r.status,
       r.approved_hours,
     ]
-      .map(esc)
+      .map(sanitizeCsvCell)
       .join(','),
   );
   return [header, ...lines].join('\n');

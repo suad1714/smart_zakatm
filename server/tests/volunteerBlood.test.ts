@@ -5,7 +5,10 @@ import { serverConfig } from '../config';
 import { getDb, resetDbForTests } from '../db/sqlite/client';
 import { createApiApp } from '../app';
 
+const ADMIN_PASSWORD = process.env.ADMIN_INITIAL_PASSWORD || 'ProjectCse309';
+
 async function startTestServer() {
+  process.env.ADMIN_INITIAL_PASSWORD = ADMIN_PASSWORD;
   serverConfig.sqliteDbPath = ':memory:';
   // Force fresh in-memory DB instance
   resetDbForTests(null as unknown as ReturnType<typeof getDb>);
@@ -19,13 +22,26 @@ async function startTestServer() {
   return { server, baseUrl, db };
 }
 
+function extractSessionCookie(res: globalThis.Response): string | undefined {
+  const setCookie = res.headers.get('set-cookie') || '';
+  const match = setCookie.match(/(?:^|,\s*)(sz_session=[^;]+)/);
+  return match?.[1];
+}
+
 async function reqJson<T = Record<string, unknown>>(
   baseUrl: string,
   path: string,
   options: { method?: string; token?: string; body?: unknown } = {},
-): Promise<{ status: number; data: T }> {
+): Promise<{ status: number; data: T; cookie?: string }> {
   const headers: Record<string, string> = {};
-  if (options.token) headers['Authorization'] = `Bearer ${options.token}`;
+  if (options.token) {
+    if (options.token.startsWith('sz_session=')) {
+      headers['Cookie'] = options.token;
+      headers['X-Requested-With'] = 'XMLHttpRequest';
+    } else {
+      headers['Authorization'] = `Bearer ${options.token}`;
+    }
+  }
   if (options.body !== undefined) headers['Content-Type'] = 'application/json';
   const res = await fetch(`${baseUrl}${path}`, {
     method: options.method ?? 'GET',
@@ -33,14 +49,14 @@ async function reqJson<T = Record<string, unknown>>(
     body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
   });
   const data = (await res.json()) as T;
-  return { status: res.status, data };
+  return { status: res.status, data, cookie: extractSessionCookie(res) };
 }
 
 test('Part I: Complete Volunteer Management Lifecycle (12 steps) + Security Checks', async () => {
   const { server, baseUrl, db } = await startTestServer();
   try {
     // Register a brand new regular user for clean lifecycle test
-    const regUser = await reqJson<{ user: { id: number }; sessionToken: string }>(
+    const regUser = await reqJson<{ user: { id: number } }>(
       baseUrl,
       '/api/v1/auth/register',
       {
@@ -54,15 +70,17 @@ test('Part I: Complete Volunteer Management Lifecycle (12 steps) + Security Chec
       },
     );
     assert.equal(regUser.status, 201);
-    const userToken = regUser.data.sessionToken;
+    const userToken = regUser.cookie;
+    assert.ok(userToken);
 
     // Login as Admin
-    const adminLogin = await reqJson<{ sessionToken: string }>(baseUrl, '/api/v1/auth/login', {
+    const adminLogin = await reqJson(baseUrl, '/api/v1/auth/login', {
       method: 'POST',
-      body: { identifier: 'admin@smartzakat.org', password: 'AdminPass123!' },
+      body: { identifier: 'manobshetuadmin@gmail.com', password: ADMIN_PASSWORD },
     });
     assert.equal(adminLogin.status, 200);
-    const adminToken = adminLogin.data.sessionToken;
+    const adminToken = adminLogin.cookie;
+    assert.ok(adminToken);
 
     // Security check: ordinary user CANNOT access admin overview
     const forbiddenAdmin = await reqJson(baseUrl, '/api/v1/volunteers/admin/overview', {
@@ -98,10 +116,34 @@ test('Part I: Complete Volunteer Management Lifecycle (12 steps) + Security Chec
     const volunteerId = regVol.data.profile.id;
 
     // Security check: user cannot edit another volunteer's profile
+    const otherUser = await reqJson(baseUrl, '/api/v1/auth/register', {
+      method: 'POST',
+      body: {
+        name: 'Second Volunteer',
+        email: 'second.vol@example.com',
+        phone: '+8801711888222',
+        password: 'UserPass123!',
+      },
+    });
+    const otherVol = await reqJson<{ profile: { id: number } }>(
+      baseUrl,
+      '/api/v1/volunteers/register',
+      {
+        method: 'POST',
+        token: otherUser.cookie,
+        body: {
+          fullName: 'Second Volunteer',
+          phone: '+8801711888222',
+          email: 'second.vol@example.com',
+          district: 'Dhaka',
+          workingArea: 'Dhanmondi',
+        },
+      },
+    );
     const editOther = await reqJson(baseUrl, '/api/v1/volunteers/profile', {
       method: 'PATCH',
       token: userToken,
-      body: { profileId: 1, fullName: 'Hacked Name' },
+      body: { profileId: otherVol.data.profile.id, fullName: 'Hacked Name' },
     });
     assert.equal(editOther.status, 403);
 
@@ -136,9 +178,9 @@ test('Part I: Complete Volunteer Management Lifecycle (12 steps) + Security Chec
           eligibility: 'Approved volunteers',
           applicationDeadline: '2026-12-27',
           responsibilities: 'Register families and distribute parcels.',
-          coordinatorName: 'Tanvir Hasan',
-          coordinatorPhone: '+8801711000010',
-          coordinatorEmail: 'vcoord@smartzakat.org',
+          coordinatorName: 'Field Coordinator',
+          coordinatorPhone: '+8801700000010',
+          coordinatorEmail: 'manobshetuadmin@gmail.com',
           shifts: ['Morning (09:00 - 11:30)', 'Afternoon (11:30 - 14:00)'],
           teams: [
             { teamName: 'Registration Team', requiredCount: 4 },
@@ -269,7 +311,7 @@ test('Part I: Complete Blood Donation Lifecycle (13 steps) + Privacy & Security 
   const { server, baseUrl, db } = await startTestServer();
   try {
     // Register Donor User & Requester User
-    const donorReg = await reqJson<{ sessionToken: string }>(baseUrl, '/api/v1/auth/register', {
+    const donorReg = await reqJson(baseUrl, '/api/v1/auth/register', {
       method: 'POST',
       body: {
         name: 'Faisal Karim',
@@ -278,9 +320,9 @@ test('Part I: Complete Blood Donation Lifecycle (13 steps) + Privacy & Security 
         password: 'DonorPass123!',
       },
     });
-    const donorToken = donorReg.data.sessionToken;
+    const donorToken = donorReg.cookie;
 
-    const reqUserReg = await reqJson<{ sessionToken: string }>(baseUrl, '/api/v1/auth/register', {
+    const reqUserReg = await reqJson(baseUrl, '/api/v1/auth/register', {
       method: 'POST',
       body: {
         name: 'Nusrat Jahan',
@@ -289,14 +331,14 @@ test('Part I: Complete Blood Donation Lifecycle (13 steps) + Privacy & Security 
         password: 'DonorPass123!',
       },
     });
-    const reqUserToken = reqUserReg.data.sessionToken;
+    const reqUserToken = reqUserReg.cookie;
 
-    const bCoordLogin = await reqJson<{ sessionToken: string }>(baseUrl, '/api/v1/auth/login', {
+    const bCoordLogin = await reqJson(baseUrl, '/api/v1/auth/login', {
       method: 'POST',
-      body: { identifier: 'bcoord@smartzakat.org', password: 'CoordPass123!' },
+      body: { identifier: 'manobshetuadmin@gmail.com', password: ADMIN_PASSWORD },
     });
     assert.equal(bCoordLogin.status, 200);
-    const bCoordToken = bCoordLogin.data.sessionToken;
+    const bCoordToken = bCoordLogin.cookie;
 
     // 1. Register blood donor (independent of volunteer registration)
     const regBlood = await reqJson<{ profile: { id: number; donorCode: string } }>(
@@ -480,7 +522,7 @@ test('Part I: Complete Blood Donation Lifecycle (13 steps) + Privacy & Security 
       stats: { fulfilledRequests: number; totalVerifiedDonations: number };
     }>(baseUrl, '/api/v1/blood/admin/overview', { token: bCoordToken });
     assert.ok(adminBlood.data.stats.fulfilledRequests >= 1);
-    assert.ok(adminBlood.data.stats.totalVerifiedDonations >= 2);
+    assert.ok(adminBlood.data.stats.totalVerifiedDonations >= 1);
 
     const auditCnt = db
       .prepare(`SELECT COUNT(*) as cnt FROM audit_logs WHERE action = 'BLOOD_DONATION_CONFIRMED'`)

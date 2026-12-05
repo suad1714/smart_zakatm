@@ -128,10 +128,10 @@ export function PublicVerifyPage({ initialCode }: { initialCode?: string }) {
           {language === 'bn' ? 'মানবসেতু রেকর্ড যাচাই করুন' : 'Verify a Manobshetu Record'}
         </h1>
         <p className="text-sm text-[#5C6B62] max-w-xl mx-auto">
-          Verify an official Zakat or Sadaqah Receipt (<span className="font-mono">ZK-10482</span>),
-          Volunteer Digital ID (<span className="font-mono">VOL-1001</span>), Volunteer Certificate (
-          <span className="font-mono">CERT-2026-1001</span>), or Blood Request (
-          <span className="font-mono">BR-1001</span>). Donor identities, phone numbers, emails, and
+          Verify an official Zakat or Sadaqah Receipt (<span className="font-mono">ZK-XXXXX</span>),
+          Volunteer Digital ID (<span className="font-mono">VOL-XXXX</span>), Volunteer Certificate (
+          <span className="font-mono">CERT-YYYY-XXXX</span>), or Blood Request (
+          <span className="font-mono">BR-XXXX</span>). Donor identities, phone numbers, emails, and
           clinical records are never displayed publicly.
         </p>
       </div>
@@ -149,7 +149,7 @@ export function PublicVerifyPage({ initialCode }: { initialCode?: string }) {
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Enter code (e.g. ZK-10482, VOL-1001, CERT-2026-1001, BR-1001)"
+            placeholder="Enter code (e.g. ZK-XXXXX, VOL-XXXX, CERT-YYYY-XXXX, BR-XXXX)"
             aria-label="Verification code"
             className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-[#DDD8CC] bg-[#FAF8F4] text-sm font-mono uppercase focus:outline-none focus:ring-2 focus:ring-[#2F5241]"
           />
@@ -162,23 +162,6 @@ export function PublicVerifyPage({ initialCode }: { initialCode?: string }) {
           {loading ? 'Checking...' : 'Verify Code'}
         </button>
       </form>
-
-      <div className="flex flex-wrap justify-center gap-2 text-xs">
-        {['ZK-10482', 'VOL-1001', 'CERT-2026-1001', 'BR-1001'].map((sample) => (
-          <button
-            key={sample}
-            type="button"
-            onClick={() => {
-              setQuery(sample);
-              navigate(`/verify/${sample}`);
-              runLookup(sample);
-            }}
-            className="px-3 py-1 rounded-lg border border-[#DDD8CC] bg-white text-[#43524A] hover:bg-[#FAF8F4] font-mono cursor-pointer"
-          >
-            Try {sample}
-          </button>
-        ))}
-      </div>
 
       {error && (
         <div
@@ -247,7 +230,6 @@ export function PublicVerifyPage({ initialCode }: { initialCode?: string }) {
                   </p>
                   <p className="text-xs text-[#5C6B62] mt-0.5 uppercase">
                     {result.giftType === 'zakat' ? 'Zakat' : 'Sadaqah'}
-                    {result.isSandbox ? ' · Sandbox' : ''}
                   </p>
                 </div>
                 <div className="p-4 rounded-xl bg-[#FAF8F4] border border-[#EFECE4]">

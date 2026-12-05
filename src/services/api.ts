@@ -1,32 +1,31 @@
 import { LanguageCode } from '../domain/types';
 import { generateStaticPdfBlob, handleStaticApiRequest } from './staticFallback';
 
-const SESSION_TOKEN_KEY = 'sz_session_token';
 // Static demo fallback is strictly opt-in via build flag so production never fabricates financial data on backend errors.
 const ALLOW_STATIC_DEMO =
   typeof import.meta !== 'undefined' &&
   (import.meta as unknown as { env?: Record<string, string | undefined> }).env?.VITE_ENABLE_STATIC_DEMO === 'true';
 
 let staticFallbackActive = false;
+let inMemorySessionToken: string | null = null;
+let inMemoryGuestSessionId: string | null = null;
+
+// Clean up any legacy sessionStorage auth/guest tokens left from older sessions.
+try {
+  if (typeof sessionStorage !== 'undefined') {
+    sessionStorage.removeItem('sz_session_token');
+    sessionStorage.removeItem('sz_guest_session_id');
+  }
+} catch {
+  // ignore storage restriction
+}
 
 export function getSessionToken(): string | null {
-  try {
-    return sessionStorage.getItem(SESSION_TOKEN_KEY);
-  } catch {
-    return null;
-  }
+  return inMemorySessionToken;
 }
 
 export function setSessionToken(token: string | null | undefined): void {
-  try {
-    if (token) {
-      sessionStorage.setItem(SESSION_TOKEN_KEY, token);
-    } else {
-      sessionStorage.removeItem(SESSION_TOKEN_KEY);
-    }
-  } catch {
-    // ignore storage restriction
-  }
+  inMemorySessionToken = token || null;
 }
 
 let firebaseIdToken: string | null = null;
@@ -44,21 +43,14 @@ export function clearFirebaseIdToken(): void {
 }
 
 export function clearSessionToken(): void {
-  setSessionToken(null);
+  inMemorySessionToken = null;
 }
 
 function getGuestSessionId(): string {
-  const key = 'sz_guest_session_id';
-  try {
-    let id = sessionStorage.getItem(key);
-    if (!id) {
-      id = `g_${Math.random().toString(36).slice(2, 12)}`;
-      sessionStorage.setItem(key, id);
-    }
-    return id;
-  } catch {
-    return 'g_default';
+  if (!inMemoryGuestSessionId) {
+    inMemoryGuestSessionId = `g_${Math.random().toString(36).slice(2, 12)}`;
   }
+  return inMemoryGuestSessionId;
 }
 
 export class ApiError extends Error {
@@ -122,7 +114,6 @@ export async function apiRequest<T>(
   if (!headers.has('Content-Type') && options.body) {
     headers.set('Content-Type', 'application/json');
   }
-  headers.set('x-guest-session', getGuestSessionId());
   headers.set('X-Requested-With', 'XMLHttpRequest');
 
   const isCloudRoute = path.startsWith('/api/v1/cloud');

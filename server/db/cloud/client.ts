@@ -18,7 +18,7 @@ export const createPool = (): Pool => {
     });
 
     global._postgresPool.on('error', (err) => {
-      console.error('Unexpected error on idle SQL pool client:', err);
+      console.error('Cloud SQL pool error:', err instanceof Error ? err.message : 'Unknown pool error');
     });
   }
   return global._postgresPool;

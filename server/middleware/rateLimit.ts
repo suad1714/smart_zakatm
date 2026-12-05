@@ -16,62 +16,77 @@ export function consumeRateLimit(
 } {
   const db = getDb();
 
-  // Periodic lightweight cleanup of expired buckets
-  cleanupCounter += 1;
-  if (cleanupCounter % 50 === 0) {
-    db.prepare('DELETE FROM rate_limit_buckets WHERE reset_at <= ?').run(now);
-  }
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    // Periodic lightweight cleanup of expired buckets
+    cleanupCounter += 1;
+    if (cleanupCounter % 50 === 0) {
+      db.prepare('DELETE FROM rate_limit_buckets WHERE reset_at <= ?').run(now);
+    }
 
-  const existing = db
-    .prepare('SELECT count, reset_at FROM rate_limit_buckets WHERE bucket_key = ?')
-    .get(bucketKey) as { count: number; reset_at: number } | undefined;
+    const existing = db
+      .prepare('SELECT count, reset_at FROM rate_limit_buckets WHERE bucket_key = ?')
+      .get(bucketKey) as { count: number; reset_at: number } | undefined;
 
-  if (!existing || existing.reset_at <= now) {
-    const resetAt = now + windowMs;
-    db.prepare(
-      `INSERT INTO rate_limit_buckets (bucket_key, count, reset_at)
-       VALUES (?, 1, ?)
-       ON CONFLICT(bucket_key) DO UPDATE SET count = 1, reset_at = excluded.reset_at`,
-    ).run(bucketKey, resetAt);
+    if (!existing || existing.reset_at <= now) {
+      const resetAt = now + windowMs;
+      db.prepare(
+        `INSERT INTO rate_limit_buckets (bucket_key, count, reset_at)
+         VALUES (?, 1, ?)
+         ON CONFLICT(bucket_key) DO UPDATE SET count = 1, reset_at = excluded.reset_at`,
+      ).run(bucketKey, resetAt);
+      db.exec('COMMIT');
+      return {
+        allowed: true,
+        remaining: Math.max(0, maxRequests - 1),
+        resetAt,
+        retryAfterSec: 0,
+      };
+    }
+
+    if (existing.count >= maxRequests) {
+      db.exec('COMMIT');
+      const retryAfterSec = Math.max(1, Math.ceil((existing.reset_at - now) / 1000));
+      return {
+        allowed: false,
+        remaining: 0,
+        resetAt: existing.reset_at,
+        retryAfterSec,
+      };
+    }
+
+    const nextCount = existing.count + 1;
+    db.prepare('UPDATE rate_limit_buckets SET count = ? WHERE bucket_key = ?').run(
+      nextCount,
+      bucketKey,
+    );
+    db.exec('COMMIT');
     return {
       allowed: true,
-      remaining: Math.max(0, maxRequests - 1),
-      resetAt,
+      remaining: Math.max(0, maxRequests - nextCount),
+      resetAt: existing.reset_at,
       retryAfterSec: 0,
     };
+  } catch (err) {
+    try {
+      db.exec('ROLLBACK');
+    } catch {
+      // ignore rollback error
+    }
+    throw err;
   }
-
-  if (existing.count >= maxRequests) {
-    const retryAfterSec = Math.max(1, Math.ceil((existing.reset_at - now) / 1000));
-    return {
-      allowed: false,
-      remaining: 0,
-      resetAt: existing.reset_at,
-      retryAfterSec,
-    };
-  }
-
-  const nextCount = existing.count + 1;
-  db.prepare('UPDATE rate_limit_buckets SET count = ? WHERE bucket_key = ?').run(
-    nextCount,
-    bucketKey,
-  );
-  return {
-    allowed: true,
-    remaining: Math.max(0, maxRequests - nextCount),
-    resetAt: existing.reset_at,
-    retryAfterSec: 0,
-  };
 }
 
 export function createRateLimiter(options: {
   windowMs: number;
   maxRequests: number;
   keyPrefix: string;
+  keyFn?: (req: Request) => string;
 }) {
   return (req: Request, res: Response, next: NextFunction): void => {
     const ip = req.ip || req.socket.remoteAddress || 'unknown';
-    const key = `${options.keyPrefix}:${ip}`;
+    const customPart = options.keyFn ? options.keyFn(req) : ip;
+    const key = `${options.keyPrefix}:${customPart}`;
     const decision = consumeRateLimit(key, options.windowMs, options.maxRequests);
 
     res.setHeader('X-RateLimit-Limit', String(options.maxRequests));
@@ -92,4 +107,3 @@ export function createRateLimiter(options: {
     next();
   };
 }
-

@@ -331,12 +331,20 @@ export async function askZakatAssistant(params: {
 
     const prompt = `Approved Knowledge Context:\n${knowledgeContext}${calcHint}\n\nUser Question: ${sanitizedQuestion}`;
 
-    const response = await ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
-      contents: prompt,
-      config: {
-        systemInstruction,
-      },
+    let timeoutId: NodeJS.Timeout | undefined;
+    const response = await Promise.race([
+      ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: prompt,
+        config: {
+          systemInstruction,
+        },
+      }),
+      new Promise<never>((_, reject) => {
+        timeoutId = setTimeout(() => reject(new Error('AI request timed out')), 12_000);
+      }),
+    ]).finally(() => {
+      if (timeoutId) clearTimeout(timeoutId);
     });
 
     const text = response.text?.trim();

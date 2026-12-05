@@ -34,7 +34,8 @@ export const requireFirebaseAuth = async (
     req.cloudUserId = synced.id;
     next();
   } catch (error) {
-    console.error('Error verifying Firebase ID token:', error);
+    const msg = error instanceof Error ? error.message : 'Invalid token';
+    console.warn('Firebase ID token verification failed:', msg);
     res.status(401).json({
       error: { code: 'UNAUTHORIZED', message: 'Unauthorized: Invalid token.' },
     });

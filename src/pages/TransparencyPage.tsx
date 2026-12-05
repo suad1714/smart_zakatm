@@ -327,31 +327,39 @@ export function TransparencyPage() {
             <span className="text-[11px] font-semibold text-[#5C6B62]">No donor PII</span>
           </div>
 
-          <div className="divide-y divide-[#EFECE4]">
-            {data.recentVerifiedReceipts.map((r) => (
-              <div
-                key={r.receiptRef}
-                className="py-3 flex items-center justify-between gap-3 text-xs"
-              >
-                <div>
-                  <button
-                    type="button"
-                    onClick={() => navigate(`/verify/${encodeURIComponent(r.receiptRef)}`)}
-                    className="font-mono font-bold text-[#2F5241] hover:underline cursor-pointer"
-                  >
-                    {r.receiptRef}
-                  </button>
-                  <p className="text-[#5C6B62] mt-0.5">
-                    {formatDate(r.issuedAt, language)} · {r.type === 'zakat' ? 'Zakat' : 'Sadaqah'} ·{' '}
-                    {r.summaryLabel}
-                  </p>
+          {data.recentVerifiedReceipts.length === 0 ? (
+            <p className="text-sm text-[#5C6B62] py-4">
+              {language === 'bn'
+                ? 'এখনো কোনো যাচাইকৃত রসিদ প্রকাশিত হয়নি।'
+                : 'No verified receipts published yet.'}
+            </p>
+          ) : (
+            <div className="divide-y divide-[#EFECE4]">
+              {data.recentVerifiedReceipts.map((r) => (
+                <div
+                  key={r.receiptRef}
+                  className="py-3 flex items-center justify-between gap-3 text-xs"
+                >
+                  <div>
+                    <button
+                      type="button"
+                      onClick={() => navigate(`/verify/${encodeURIComponent(r.receiptRef)}`)}
+                      className="font-mono font-bold text-[#2F5241] hover:underline cursor-pointer"
+                    >
+                      {r.receiptRef}
+                    </button>
+                    <p className="text-[#5C6B62] mt-0.5">
+                      {formatDate(r.issuedAt, language)} · {r.type === 'zakat' ? 'Zakat' : 'Sadaqah'} ·{' '}
+                      {r.summaryLabel}
+                    </p>
+                  </div>
+                  <span className="font-bold text-[#1D2B24] tabular-nums shrink-0">
+                    {formatBdt(r.amountBdt, language)}
+                  </span>
                 </div>
-                <span className="font-bold text-[#1D2B24] tabular-nums shrink-0">
-                  {formatBdt(r.amountBdt, language)}
-                </span>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
         </div>
       </div>
 
@@ -372,27 +380,33 @@ export function TransparencyPage() {
             </button>
           </div>
 
-          <div className="space-y-4">
-            {data.campaigns.map((c) => (
-              <div key={c.id} className="space-y-1.5">
-                <div className="flex items-center justify-between gap-2 text-xs">
-                  <span className="font-semibold text-[#1D2B24]">
-                    {language === 'bn' ? c.titleBn : c.title}
-                  </span>
-                  <span className="font-bold text-[#2F5241] tabular-nums">{c.percentFunded}%</span>
+          {data.campaigns.length === 0 ? (
+            <p className="text-sm text-[#5C6B62] py-4">
+              {language === 'bn' ? 'কোনো সক্রিয় ক্যাম্পেইন পাওয়া যায়নি।' : 'No active campaigns right now.'}
+            </p>
+          ) : (
+            <div className="space-y-4">
+              {data.campaigns.map((c) => (
+                <div key={c.id} className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="font-semibold text-[#1D2B24]">
+                      {language === 'bn' ? c.titleBn : c.title}
+                    </span>
+                    <span className="font-bold text-[#2F5241] tabular-nums">{c.percentFunded}%</span>
+                  </div>
+                  <div className="h-2 rounded-full bg-[#EFECE4] overflow-hidden">
+                    <div
+                      className="h-full bg-[#2F5241] rounded-full"
+                      style={{ width: `${c.percentFunded}%` }}
+                    />
+                  </div>
+                  <p className="text-[11px] text-[#5C6B62] tabular-nums">
+                    {formatCompactBdt(c.raisedBdt, language)} raised of {formatCompactBdt(c.goalBdt, language)} goal
+                  </p>
                 </div>
-                <div className="h-2 rounded-full bg-[#EFECE4] overflow-hidden">
-                  <div
-                    className="h-full bg-[#2F5241] rounded-full"
-                    style={{ width: `${c.percentFunded}%` }}
-                  />
-                </div>
-                <p className="text-[11px] text-[#5C6B62] tabular-nums">
-                  {formatCompactBdt(c.raisedBdt, language)} raised of {formatCompactBdt(c.goalBdt, language)} goal
-                </p>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
         </div>
 
         <div className="bg-white border border-[#E6E2D8] rounded-2xl p-6 space-y-4">
@@ -412,28 +426,34 @@ export function TransparencyPage() {
             </button>
           </div>
 
-          <div className="divide-y divide-[#EFECE4]">
-            {data.cases.map((pc) => (
-              <div key={pc.caseRef} className="py-3 flex items-center justify-between gap-3 text-xs">
-                <div>
-                  <p className="font-semibold text-[#1D2B24]">
-                    {language === 'bn' ? pc.titleBn : pc.title}
-                  </p>
-                  <p className="text-[#5C6B62] mt-0.5">
-                    {pc.recipientName} · <span className="font-mono">{pc.anonymisedPatientId}</span>
-                  </p>
+          {data.cases.length === 0 ? (
+            <p className="text-sm text-[#5C6B62] py-4">
+              {language === 'bn' ? 'কোনো যাচাইকৃত রোগীর কেস পাওয়া যায়নি।' : 'No verified patient cases published yet.'}
+            </p>
+          ) : (
+            <div className="divide-y divide-[#EFECE4]">
+              {data.cases.map((pc) => (
+                <div key={pc.caseRef} className="py-3 flex items-center justify-between gap-3 text-xs">
+                  <div>
+                    <p className="font-semibold text-[#1D2B24]">
+                      {language === 'bn' ? pc.titleBn : pc.title}
+                    </p>
+                    <p className="text-[#5C6B62] mt-0.5">
+                      {pc.recipientName} · <span className="font-mono">{pc.anonymisedPatientId}</span>
+                    </p>
+                  </div>
+                  <div className="text-right tabular-nums shrink-0">
+                    <p className="font-bold text-[#2F5241]">
+                      {formatBdt(pc.raisedBdt, language)}
+                    </p>
+                    <p className="text-[11px] text-[#5C6B62]">
+                      of {formatBdt(pc.amountNeededBdt, language)} ({pc.percentFunded}%)
+                    </p>
+                  </div>
                 </div>
-                <div className="text-right tabular-nums shrink-0">
-                  <p className="font-bold text-[#2F5241]">
-                    {formatBdt(pc.raisedBdt, language)}
-                  </p>
-                  <p className="text-[11px] text-[#5C6B62]">
-                    of {formatBdt(pc.amountNeededBdt, language)} ({pc.percentFunded}%)
-                  </p>
-                </div>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
         </div>
       </div>
     </div>

@@ -7,6 +7,12 @@ import {
 } from '../../middleware/auth';
 import { createRateLimiter } from '../../middleware/rateLimit';
 import {
+  InputValidationError,
+  parseFiniteNumber,
+  parsePaginationParam,
+  parsePositiveIntId,
+} from '../../lib/validation';
+import {
   applyForOpportunity,
   createOpportunity,
   getVolunteerAdminOverview,
@@ -55,6 +61,10 @@ const writeLimiter = createRateLimiter({
 });
 
 function handleErr(res: Response, err: unknown, fallback: string) {
+  if (err instanceof InputValidationError) {
+    res.status(err.statusCode).json({ error: { code: err.code, message: err.message } });
+    return;
+  }
   if (err instanceof VolunteerServiceError || err instanceof OperationsServiceError) {
     res.status(err.status).json({ error: { code: err.code, message: err.message } });
     return;
@@ -73,8 +83,8 @@ router.get('/opportunities', (req: AuthenticatedRequest, res) => {
       status: typeof req.query.status === 'string' ? req.query.status : undefined,
       includeAllStatuses: isCoord && req.query.all === 'true',
       includeCoordinatorContact: isCoord,
-      page: req.query.page ? Number(req.query.page) : 1,
-      limit: req.query.limit ? Number(req.query.limit) : 12,
+      page: parsePaginationParam(req.query.page, 1, 1, 10_000),
+      limit: parsePaginationParam(req.query.limit, 12, 1, 50),
     });
     res.json(result);
   } catch (err) {
@@ -110,7 +120,10 @@ router.post('/register', requireAuth, writeLimiter, (req: AuthenticatedRequest, 
 
 router.patch('/profile', requireAuth, writeLimiter, (req: AuthenticatedRequest, res) => {
   try {
-    const targetId = req.body?.profileId !== undefined ? Number(req.body.profileId) : null;
+    const targetId =
+      req.body?.profileId !== undefined && req.body?.profileId !== null && req.body?.profileId !== ''
+        ? parsePositiveIntId(req.body.profileId, 'volunteer profile ID')
+        : null;
     const profile = updateVolunteerProfile(req.user!.id, targetId, req.body ?? {});
     res.json({ profile });
   } catch (err) {
@@ -121,7 +134,8 @@ router.patch('/profile', requireAuth, writeLimiter, (req: AuthenticatedRequest, 
 // Volunteer Applications
 router.post('/opportunities/:id/apply', requireAuth, writeLimiter, (req: AuthenticatedRequest, res) => {
   try {
-    const application = applyForOpportunity(req.user!.id, Number(req.params.id), req.body ?? {});
+    const oppId = parsePositiveIntId(req.params.id, 'opportunity ID');
+    const application = applyForOpportunity(req.user!.id, oppId, req.body ?? {});
     res.status(201).json({ application });
   } catch (err) {
     handleErr(res, err, 'Unable to submit application.');
@@ -130,7 +144,8 @@ router.post('/opportunities/:id/apply', requireAuth, writeLimiter, (req: Authent
 
 router.post('/applications/:id/withdraw', requireAuth, writeLimiter, (req: AuthenticatedRequest, res) => {
   try {
-    const application = withdrawApplication(req.user!.id, Number(req.params.id));
+    const appId = parsePositiveIntId(req.params.id, 'application ID');
+    const application = withdrawApplication(req.user!.id, appId);
     res.json({ application });
   } catch (err) {
     handleErr(res, err, 'Unable to withdraw application.');
@@ -140,9 +155,10 @@ router.post('/applications/:id/withdraw', requireAuth, writeLimiter, (req: Authe
 // Volunteer Attendance Self Actions (check-in, check-out, submit hours/report — NEVER self-approve)
 router.post('/assignments/:id/attendance', requireAuth, writeLimiter, (req: AuthenticatedRequest, res) => {
   try {
+    const assignmentId = parsePositiveIntId(req.params.id, 'assignment ID');
     const attendance = recordVolunteerAttendanceAction(
       req.user!.id,
-      Number(req.params.id),
+      assignmentId,
       req.body ?? {},
     );
     res.json({ attendance });
@@ -162,8 +178,8 @@ router.get(
         search: typeof req.query.search === 'string' ? req.query.search : undefined,
         district: typeof req.query.district === 'string' ? req.query.district : undefined,
         skill: typeof req.query.skill === 'string' ? req.query.skill : undefined,
-        page: req.query.page ? Number(req.query.page) : 1,
-        limit: req.query.limit ? Number(req.query.limit) : 20,
+        page: parsePaginationParam(req.query.page, 1, 1, 10_000),
+        limit: parsePaginationParam(req.query.limit, 20, 1, 50),
       });
       res.json(overview);
     } catch (err) {
@@ -178,9 +194,10 @@ router.patch(
   writeLimiter,
   (req: AuthenticatedRequest, res) => {
     try {
+      const volunteerId = parsePositiveIntId(req.params.id, 'volunteer ID');
       const profile = updateVolunteerStatusByAdmin(
         req.user!.id,
-        Number(req.params.id),
+        volunteerId,
         req.body?.status,
       );
       res.json({ profile });
@@ -210,7 +227,8 @@ router.patch(
   writeLimiter,
   (req: AuthenticatedRequest, res) => {
     try {
-      const opportunity = updateOpportunity(req.user!.id, Number(req.params.id), req.body ?? {});
+      const oppId = parsePositiveIntId(req.params.id, 'opportunity ID');
+      const opportunity = updateOpportunity(req.user!.id, oppId, req.body ?? {});
       res.json({ opportunity });
     } catch (err) {
       handleErr(res, err, 'Unable to update volunteer opportunity.');
@@ -224,9 +242,10 @@ router.post(
   writeLimiter,
   (req: AuthenticatedRequest, res) => {
     try {
+      const appId = parsePositiveIntId(req.params.id, 'application ID');
       const result = reviewApplicationByCoordinator(
         req.user!.id,
-        Number(req.params.id),
+        appId,
         req.body ?? {},
       );
       res.json(result);
@@ -242,9 +261,10 @@ router.post(
   writeLimiter,
   (req: AuthenticatedRequest, res) => {
     try {
+      const attendanceId = parsePositiveIntId(req.params.id, 'attendance ID');
       const attendance = reviewAttendanceByCoordinator(
         req.user!.id,
-        Number(req.params.id),
+        attendanceId,
         req.body ?? {},
       );
       res.json({ attendance });
@@ -275,7 +295,8 @@ router.post('/admin/categories', requireCapability('volunteer_coordinator'), wri
 
 router.patch('/admin/categories/:id', requireCapability('volunteer_coordinator'), writeLimiter, (req: AuthenticatedRequest, res) => {
   try {
-    const category = toggleVolunteerCategory(req.user!.id, Number(req.params.id), Boolean(req.body?.isActive));
+    const categoryId = parsePositiveIntId(req.params.id, 'category ID');
+    const category = toggleVolunteerCategory(req.user!.id, categoryId, Boolean(req.body?.isActive));
     res.json({ category });
   } catch (err) {
     handleErr(res, err, 'Unable to update volunteer category.');
@@ -302,10 +323,12 @@ router.post('/admin/teams', requireCapability('volunteer_coordinator'), writeLim
 
 router.post('/admin/teams/:id/members', requireCapability('volunteer_coordinator'), writeLimiter, (req: AuthenticatedRequest, res) => {
   try {
+    const teamId = parsePositiveIntId(req.params.id, 'team ID');
+    const volunteerId = parsePositiveIntId(req.body?.volunteerId, 'volunteer ID');
     const team = addMemberToVolunteerTeam(
       req.user!.id,
-      Number(req.params.id),
-      Number(req.body?.volunteerId),
+      teamId,
+      volunteerId,
       typeof req.body?.roleTitle === 'string' ? req.body.roleTitle : 'Member',
     );
     res.json({ team });
@@ -316,7 +339,9 @@ router.post('/admin/teams/:id/members', requireCapability('volunteer_coordinator
 
 router.delete('/admin/teams/:id/members/:volunteerId', requireCapability('volunteer_coordinator'), writeLimiter, (req: AuthenticatedRequest, res) => {
   try {
-    const team = removeMemberFromVolunteerTeam(req.user!.id, Number(req.params.id), Number(req.params.volunteerId));
+    const teamId = parsePositiveIntId(req.params.id, 'team ID');
+    const volunteerId = parsePositiveIntId(req.params.volunteerId, 'volunteer ID');
+    const team = removeMemberFromVolunteerTeam(req.user!.id, teamId, volunteerId);
     res.json({ team });
   } catch (err) {
     handleErr(res, err, 'Unable to remove volunteer from team.');
@@ -334,9 +359,14 @@ router.get('/admin/qr-tokens', requireCapability('volunteer_coordinator'), (_req
 
 router.post('/admin/opportunities/:id/qr-token', requireCapability('volunteer_coordinator'), writeLimiter, (req: AuthenticatedRequest, res) => {
   try {
+    const oppId = parsePositiveIntId(req.params.id, 'opportunity ID');
     const actionType = req.body?.actionType === 'check_out' ? 'check_out' : 'check_in';
-    const ttlMinutes = req.body?.ttlMinutes ? Number(req.body.ttlMinutes) : 120;
-    const token = generateAttendanceQrToken(req.user!.id, Number(req.params.id), actionType, ttlMinutes);
+    const ttlMinutes = parseFiniteNumber(req.body?.ttlMinutes, 'QR TTL minutes', {
+      min: 5,
+      max: 1440,
+      defaultValue: 120,
+    });
+    const token = generateAttendanceQrToken(req.user!.id, oppId, actionType, ttlMinutes);
     res.status(201).json({ token });
   } catch (err) {
     handleErr(res, err, 'Unable to generate attendance QR token.');
@@ -386,7 +416,7 @@ router.get('/certificates/mine', requireAuth, (req: AuthenticatedRequest, res) =
 
 router.get('/certificates/:id/pdf', requireAuth, async (req: AuthenticatedRequest, res) => {
   try {
-    const certId = Number(req.params.id);
+    const certId = parsePositiveIntId(req.params.id, 'certificate ID');
     const db = getDb();
     const row = db
       .prepare(

@@ -63,8 +63,8 @@ export async function getOrCreateUser(
 
     return result[0];
   } catch (error) {
-    console.error('Database query failed in getOrCreateUser:', error);
-    throw new Error('Database query failed. Please try again later.', { cause: error });
+    console.error('Database query failed in getOrCreateUser:', error instanceof Error ? error.message : 'Unknown error');
+    throw new Error('Database query failed. Please try again later.');
   }
 }
 
@@ -88,8 +88,8 @@ export async function resolveCloudSqlUserByEmail(
     }
     return await getOrCreateUser(`user:${cleanEmail}`, cleanEmail, name);
   } catch (error) {
-    console.error('Database query failed in resolveCloudSqlUserByEmail:', error);
-    throw new Error('Database query failed. Please try again later.', { cause: error });
+    console.error('Database query failed in resolveCloudSqlUserByEmail:', error instanceof Error ? error.message : 'Unknown error');
+    throw new Error('Database query failed. Please try again later.');
   }
 }
 
@@ -98,8 +98,8 @@ export async function getUserByUid(uid: string) {
     const rows = await db.select().from(users).where(eq(users.uid, uid)).limit(1);
     return rows[0] ?? null;
   } catch (error) {
-    console.error('Database query failed in getUserByUid:', error);
-    throw new Error('Database query failed. Please try again later.', { cause: error });
+    console.error('Database query failed in getUserByUid:', error instanceof Error ? error.message : 'Unknown error');
+    throw new Error('Database query failed. Please try again later.');
   }
 }
 
@@ -125,7 +125,7 @@ export async function updateUserProfileInCloudSql(
 
     return result[0] ?? null;
   } catch (error) {
-    console.error('Database query failed in updateUserProfileInCloudSql:', error);
-    throw new Error('Database query failed. Please try again later.', { cause: error });
+    console.error('Database query failed in updateUserProfileInCloudSql:', error instanceof Error ? error.message : 'Unknown error');
+    throw new Error('Database query failed. Please try again later.');
   }
 }

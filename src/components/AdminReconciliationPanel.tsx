@@ -334,7 +334,7 @@ export function AdminReconciliationPanel({
                       {row.type}
                     </span>
                     <p className="text-[11px] text-[#5C6B62] mt-1 uppercase">
-                      {row.paymentMethod.replace(/_/g, ' ')} {row.isSandbox ? '· Sandbox' : ''}
+                      {row.paymentMethod.replace(/_/g, ' ')}
                     </p>
                   </td>
                   <td className="py-3 pr-3">
@@ -450,7 +450,7 @@ export function AdminReconciliationPanel({
             </dl>
             <div className="pt-2 border-t border-[#EFECE4]">
               <p className="text-xs font-semibold text-[#1D2B24] mb-2">
-                Live Payment Gateway Credentials (Awaiting Merchant Keys)
+                Payment Gateway Credentials
               </p>
               <div className="flex flex-wrap gap-2 text-xs">
                 {(
@@ -468,7 +468,7 @@ export function AdminReconciliationPanel({
                         : 'bg-[#F4EBDD] text-[#6B4E21]'
                     }`}
                   >
-                    {name}: {ready ? 'Configured' : 'Sandbox / Awaiting Credentials'}
+                    {name}: {ready ? 'Configured' : 'Awaiting Live Gateway Keys'}
                   </span>
                 ))}
               </div>

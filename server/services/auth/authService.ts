@@ -1,9 +1,13 @@
 import crypto from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import { serverConfig } from '../../config';
-import { getDb } from '../../db/sqlite/client';
+import { ADMIN_CLAIM_SENTINEL, getAdminEmail, getDb } from '../../db/sqlite/client';
+import { hashSessionToken } from '../../middleware/auth';
+import { InputValidationError, validatePasswordStrength } from '../../lib/validation';
 import { User, UserRole } from '../../../src/domain/types';
-import { logAuditEvent } from './auditService';
+import { logAuditEvent, logSecurityEvent } from './auditService';
+
+const MAX_OTP_VERIFY_ATTEMPTS = 5;
 
 function mapUserRow(row: Record<string, unknown>): User {
   return {
@@ -28,6 +32,24 @@ export class AuthError extends Error {
   }
 }
 
+function assertStrongPassword(rawPassword: string, label = 'Password'): string {
+  try {
+    return validatePasswordStrength(rawPassword, label);
+  } catch (err) {
+    if (err instanceof InputValidationError) {
+      throw new AuthError(err.code, err.message, err.statusCode);
+    }
+    throw err;
+  }
+}
+
+function safeEqualHex(a: string, b: string): boolean {
+  const bufA = Buffer.from(a, 'utf8');
+  const bufB = Buffer.from(b, 'utf8');
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
 export function registerDonorAccount(input: {
   name: string;
   email: string;
@@ -40,15 +62,16 @@ export function registerDonorAccount(input: {
   const cleanEmail = input.email.trim().toLowerCase();
   const cleanPhone = input.phone?.trim() ? input.phone.trim() : null;
 
-  if (cleanName.length < 2) {
-    throw new AuthError('INVALID_INPUT', 'Please enter your full name.');
+  if (cleanName.length < 2 || cleanName.length > 100) {
+    throw new AuthError('INVALID_INPUT', 'Please enter a valid full name (2-100 characters).');
   }
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+  if (cleanEmail.length > 180 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
     throw new AuthError('INVALID_EMAIL', 'Please enter a valid email address.');
   }
-  if (input.password.length < 8) {
-    throw new AuthError('WEAK_PASSWORD', 'Password must be at least 8 characters long.');
+  if (cleanPhone && !/^\+?[0-9\-\s]{7,20}$/.test(cleanPhone)) {
+    throw new AuthError('INVALID_PHONE', 'Please enter a valid phone number.');
   }
+  const strongPassword = assertStrongPassword(input.password, 'Password');
 
   // BR-2: Email and phone shall each be unique
   const existingEmail = db.prepare('SELECT id FROM users WHERE LOWER(email) = ?').get(cleanEmail);
@@ -62,7 +85,7 @@ export function registerDonorAccount(input: {
     }
   }
 
-  const passwordHash = bcrypt.hashSync(input.password, 10);
+  const passwordHash = bcrypt.hashSync(strongPassword, 10);
   const now = new Date().toISOString();
   const lang = input.preferredLanguage === 'bn' ? 'bn' : 'en';
 
@@ -87,6 +110,46 @@ export function registerDonorAccount(input: {
   return mapUserRow(userRow);
 }
 
+export function claimInitialAdminAccount(password: string, clientIp?: string): User {
+  const db = getDb();
+  const adminEmail = getAdminEmail();
+  const strongPassword = assertStrongPassword(password, 'Administrator password');
+
+  const row = db
+    .prepare('SELECT * FROM users WHERE LOWER(email) = LOWER(?) LIMIT 1')
+    .get(adminEmail) as Record<string, unknown> | undefined;
+
+  if (!row || String(row.password_hash) !== ADMIN_CLAIM_SENTINEL) {
+    logSecurityEvent({
+      event: 'ADMIN_CLAIM_REJECTED_ALREADY_CONFIGURED',
+      severity: 'high',
+      ip: clientIp || 'unknown',
+    });
+    throw new AuthError(
+      'ADMIN_ALREADY_CONFIGURED',
+      'Administrator account is already configured.',
+      409,
+    );
+  }
+
+  const nextHash = bcrypt.hashSync(strongPassword, 10);
+  db.prepare(
+    `UPDATE users
+     SET password_hash = ?, status = 'active', failed_login_attempts = 0, locked_until = NULL
+     WHERE id = ?`,
+  ).run(nextHash, Number(row.id));
+
+  logSecurityEvent({
+    event: 'ADMIN_INITIAL_PASSWORD_CLAIMED',
+    severity: 'info',
+    actorUserId: Number(row.id),
+    ip: clientIp || 'unknown',
+  });
+
+  const updated = db.prepare('SELECT * FROM users WHERE id = ?').get(Number(row.id)) as Record<string, unknown>;
+  return mapUserRow(updated);
+}
+
 export function authenticateWithPassword(
   identifier: string,
   password: string,
@@ -94,7 +157,7 @@ export function authenticateWithPassword(
 ): User {
   const db = getDb();
   const cleanId = identifier.trim();
-  if (!cleanId || !password) {
+  if (!cleanId || !password || cleanId.length > 180 || password.length > 128) {
     throw new AuthError('INVALID_CREDENTIALS', 'Please enter both email/phone and password.', 400);
   }
 
@@ -103,13 +166,20 @@ export function authenticateWithPassword(
     .get(cleanId, cleanId) as Record<string, unknown> | undefined;
 
   if (!row) {
-    logAuditEvent({
-      actorUserId: null,
-      action: 'LOGIN_FAILED_UNKNOWN_USER',
-      entityType: 'auth',
-      details: { ip: clientIp || 'unknown' },
+    logSecurityEvent({
+      event: 'LOGIN_FAILED_UNKNOWN_USER',
+      severity: 'warn',
+      ip: clientIp || 'unknown',
     });
     throw new AuthError('INVALID_CREDENTIALS', 'Invalid email/phone or password.', 401);
+  }
+
+  if (String(row.password_hash) === ADMIN_CLAIM_SENTINEL) {
+    throw new AuthError(
+      'ADMIN_SETUP_REQUIRED',
+      'Administrator first-run setup is required before signing in with a password.',
+      403,
+    );
   }
 
   const now = new Date();
@@ -142,12 +212,12 @@ export function authenticateWithPassword(
       ).run(attempts, lockedUntil, row.id);
       db.prepare('DELETE FROM sessions WHERE user_id = ?').run(row.id);
 
-      logAuditEvent({
+      logSecurityEvent({
+        event: 'ACCOUNT_LOCKED_BR1',
+        severity: 'high',
         actorUserId: Number(row.id),
-        action: 'ACCOUNT_LOCKED_BR1',
-        entityType: 'user',
-        entityId: Number(row.id),
-        details: { attempts, ip: clientIp || 'unknown' },
+        ip: clientIp || 'unknown',
+        details: { attempts },
       });
 
       throw new AuthError(
@@ -158,12 +228,12 @@ export function authenticateWithPassword(
     }
 
     db.prepare('UPDATE users SET failed_login_attempts = ? WHERE id = ?').run(attempts, row.id);
-    logAuditEvent({
+    logSecurityEvent({
+      event: 'LOGIN_FAILED',
+      severity: 'warn',
       actorUserId: Number(row.id),
-      action: 'LOGIN_FAILED',
-      entityType: 'user',
-      entityId: Number(row.id),
-      details: { attempts, ip: clientIp || 'unknown' },
+      ip: clientIp || 'unknown',
+      details: { attempts },
     });
     throw new AuthError('INVALID_CREDENTIALS', 'Invalid email/phone or password.', 401);
   }
@@ -181,7 +251,7 @@ export function issueOtpCode(contact: string, purpose: 'login' | 'reset'): {
 } {
   const db = getDb();
   const cleanContact = contact.trim();
-  if (!cleanContact || cleanContact.length < 5) {
+  if (!cleanContact || cleanContact.length < 5 || cleanContact.length > 180) {
     throw new AuthError('INVALID_CONTACT', 'Please provide a valid phone number or email.');
   }
 
@@ -196,8 +266,8 @@ export function issueOtpCode(contact: string, purpose: 'login' | 'reset'): {
   ).run(cleanContact, purpose);
 
   db.prepare(
-    `INSERT INTO otp_codes (contact, code_hash, purpose, expires_at, used, created_at)
-     VALUES (?, ?, ?, ?, 0, ?)`,
+    `INSERT INTO otp_codes (contact, code_hash, purpose, expires_at, used, attempts, created_at)
+     VALUES (?, ?, ?, ?, 0, 0, ?)`,
   ).run(cleanContact, codeHash, purpose, expiresAt, now.toISOString());
 
   return {
@@ -207,36 +277,96 @@ export function issueOtpCode(contact: string, purpose: 'login' | 'reset'): {
   };
 }
 
+function consumeValidOtpCode(
+  cleanContact: string,
+  code: string,
+  purpose: 'login' | 'reset',
+): number {
+  const db = getDb();
+  const cleanCode = code.trim();
+  const nowIso = new Date().toISOString();
+
+  if (!/^\d{6}$/.test(cleanCode)) {
+    throw new AuthError(
+      'INVALID_OTP',
+      purpose === 'login' ? 'Invalid or expired verification code.' : 'Invalid or expired recovery code.',
+      401,
+    );
+  }
+
+  const latestOtp = db
+    .prepare(
+      `SELECT id, code_hash, attempts FROM otp_codes
+       WHERE contact = ? AND purpose = ? AND used = 0 AND expires_at > ?
+       ORDER BY id DESC LIMIT 1`,
+    )
+    .get(cleanContact, purpose, nowIso) as
+    | { id: number; code_hash: string; attempts: number }
+    | undefined;
+
+  if (!latestOtp) {
+    throw new AuthError(
+      'INVALID_OTP',
+      purpose === 'login' ? 'Invalid or expired verification code.' : 'Invalid or expired recovery code.',
+      401,
+    );
+  }
+
+  const codeHash = crypto.createHash('sha256').update(cleanCode).digest('hex');
+  if (!safeEqualHex(codeHash, latestOtp.code_hash)) {
+    const nextAttempts = Number(latestOtp.attempts || 0) + 1;
+    const exhausted = nextAttempts >= MAX_OTP_VERIFY_ATTEMPTS;
+    db.prepare(`UPDATE otp_codes SET attempts = ?, used = ? WHERE id = ?`).run(
+      nextAttempts,
+      exhausted ? 1 : 0,
+      latestOtp.id,
+    );
+    logSecurityEvent({
+      event: exhausted ? 'OTP_BRUTE_FORCE_INVALIDATED' : 'OTP_VERIFY_FAILED',
+      severity: exhausted ? 'high' : 'warn',
+      details: { purpose, attempts: nextAttempts },
+    });
+    throw new AuthError(
+      exhausted ? 'OTP_LOCKED' : 'INVALID_OTP',
+      exhausted
+        ? 'Too many incorrect codes. Please request a fresh verification code.'
+        : purpose === 'login'
+          ? 'Invalid or expired verification code.'
+          : 'Invalid or expired recovery code.',
+      exhausted ? 429 : 401,
+    );
+  }
+
+  return Number(latestOtp.id);
+}
+
 export function verifyOtpLogin(phoneOrEmail: string, code: string): User {
   const db = getDb();
   const cleanContact = phoneOrEmail.trim();
-  const codeHash = crypto.createHash('sha256').update(code.trim()).digest('hex');
-  const nowIso = new Date().toISOString();
+  const now = new Date();
+  const nowIso = now.toISOString();
 
-  const otpRow = db
-    .prepare(
-      `SELECT * FROM otp_codes
-       WHERE contact = ? AND code_hash = ? AND purpose = 'login' AND used = 0 AND expires_at > ?
-       ORDER BY id DESC LIMIT 1`,
-    )
-    .get(cleanContact, codeHash, nowIso) as Record<string, unknown> | undefined;
-
-  if (!otpRow) {
-    throw new AuthError('INVALID_OTP', 'Invalid or expired verification code.', 401);
-  }
-
-  db.prepare('UPDATE otp_codes SET used = 1 WHERE id = ?').run(otpRow.id);
+  const otpId = consumeValidOtpCode(cleanContact, code, 'login');
 
   const existing = db
     .prepare('SELECT * FROM users WHERE phone = ? OR LOWER(email) = LOWER(?)')
     .get(cleanContact, cleanContact) as Record<string, unknown> | undefined;
 
   if (existing) {
-    if (String(existing.status) === 'locked') {
+    if (existing.locked_until && new Date(String(existing.locked_until)).getTime() > now.getTime()) {
+      throw new AuthError('ACCOUNT_LOCKED', 'This account is temporarily locked and cannot sign in.', 423);
+    }
+    if (String(existing.status) === 'locked' && !existing.locked_until) {
       throw new AuthError('ACCOUNT_LOCKED', 'This account is locked and cannot sign in.', 423);
     }
+    db.prepare('UPDATE otp_codes SET used = 1 WHERE id = ?').run(otpId);
+    db.prepare(
+      `UPDATE users SET failed_login_attempts = 0, locked_until = NULL, status = 'active' WHERE id = ?`,
+    ).run(Number(existing.id));
     return mapUserRow(existing);
   }
+
+  db.prepare('UPDATE otp_codes SET used = 1 WHERE id = ?').run(otpId);
 
   // Create new donor profile cleanly for first-time verified phone OTP user
   const randomPasswordHash = bcrypt.hashSync(crypto.randomBytes(16).toString('hex'), 10);
@@ -256,35 +386,21 @@ export function verifyOtpLogin(phoneOrEmail: string, code: string): User {
 
 export function resetPasswordWithOtp(contact: string, code: string, newPassword: string): void {
   const db = getDb();
-  if (newPassword.length < 8) {
-    throw new AuthError('WEAK_PASSWORD', 'New password must be at least 8 characters long.');
-  }
+  const strongPassword = assertStrongPassword(newPassword, 'New password');
   const cleanContact = contact.trim();
-  const codeHash = crypto.createHash('sha256').update(code.trim()).digest('hex');
-  const nowIso = new Date().toISOString();
 
-  const otpRow = db
-    .prepare(
-      `SELECT * FROM otp_codes
-       WHERE contact = ? AND code_hash = ? AND purpose = 'reset' AND used = 0 AND expires_at > ?
-       ORDER BY id DESC LIMIT 1`,
-    )
-    .get(cleanContact, codeHash, nowIso) as Record<string, unknown> | undefined;
-
-  if (!otpRow) {
-    throw new AuthError('INVALID_OTP', 'Invalid or expired recovery code.', 401);
-  }
+  const otpId = consumeValidOtpCode(cleanContact, code, 'reset');
 
   const user = db
-    .prepare('SELECT id FROM users WHERE LOWER(email) = LOWER(?) OR phone = ?')
-    .get(cleanContact, cleanContact) as { id: number } | undefined;
+    .prepare('SELECT id, password_hash FROM users WHERE LOWER(email) = LOWER(?) OR phone = ?')
+    .get(cleanContact, cleanContact) as { id: number; password_hash: string } | undefined;
 
   if (!user) {
     throw new AuthError('NOT_FOUND', 'No account found for this contact.', 404);
   }
 
-  const hash = bcrypt.hashSync(newPassword, 10);
-  db.prepare('UPDATE otp_codes SET used = 1 WHERE id = ?').run(otpRow.id);
+  const hash = bcrypt.hashSync(strongPassword, 10);
+  db.prepare('UPDATE otp_codes SET used = 1 WHERE id = ?').run(otpId);
   db.prepare(
     `UPDATE users SET password_hash = ?, failed_login_attempts = 0, locked_until = NULL, status = 'active' WHERE id = ?`,
   ).run(hash, user.id);
@@ -309,10 +425,8 @@ export function changeUserPassword(
   if (!currentPassword || !newPassword) {
     throw new AuthError('INVALID_INPUT', 'Current password and new password are required.');
   }
-  if (newPassword.length < 8) {
-    throw new AuthError('WEAK_PASSWORD', 'New password must be at least 8 characters long.');
-  }
-  if (currentPassword === newPassword) {
+  const strongPassword = assertStrongPassword(newPassword, 'New password');
+  if (currentPassword === strongPassword) {
     throw new AuthError('SAME_PASSWORD', 'New password must be different from your current password.');
   }
 
@@ -323,14 +437,24 @@ export function changeUserPassword(
     throw new AuthError('NOT_FOUND', 'Account not found.', 404);
   }
   if (!bcrypt.compareSync(currentPassword, row.password_hash)) {
+    logSecurityEvent({
+      event: 'PASSWORD_CHANGE_INVALID_CURRENT',
+      severity: 'warn',
+      actorUserId: userId,
+    });
     throw new AuthError('INVALID_CURRENT_PASSWORD', 'Your current password is incorrect.', 401);
   }
 
-  const nextHash = bcrypt.hashSync(newPassword, 10);
+  const nextHash = bcrypt.hashSync(strongPassword, 10);
   db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(nextHash, userId);
 
   if (keepSessionToken) {
-    db.prepare('DELETE FROM sessions WHERE user_id = ? AND token != ?').run(userId, keepSessionToken);
+    const keepHash = hashSessionToken(keepSessionToken);
+    db.prepare('DELETE FROM sessions WHERE user_id = ? AND token != ? AND token != ?').run(
+      userId,
+      keepHash,
+      keepSessionToken,
+    );
   } else {
     db.prepare('DELETE FROM sessions WHERE user_id = ?').run(userId);
   }
@@ -351,8 +475,11 @@ export function updateUserProfile(
   const cleanName = input.name.trim();
   const cleanPhone = input.phone?.trim() ? input.phone.trim() : null;
 
-  if (cleanName.length < 2) {
-    throw new AuthError('INVALID_INPUT', 'Full name must be at least 2 characters.');
+  if (cleanName.length < 2 || cleanName.length > 100) {
+    throw new AuthError('INVALID_INPUT', 'Full name must be between 2 and 100 characters.');
+  }
+  if (cleanPhone && !/^\+?[0-9\-\s]{7,20}$/.test(cleanPhone)) {
+    throw new AuthError('INVALID_PHONE', 'Please enter a valid phone number.');
   }
   if (cleanPhone) {
     const existingPhone = db

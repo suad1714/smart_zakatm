@@ -61,9 +61,9 @@ export function AdminVolunteerPanel() {
     eligibility: 'Approved volunteers',
     applicationDeadline: '2026-12-26',
     responsibilities: '',
-    coordinatorName: 'Tanvir Hasan',
-    coordinatorPhone: '+8801711000010',
-    coordinatorEmail: 'vcoord@smartzakat.org',
+    coordinatorName: '',
+    coordinatorPhone: '',
+    coordinatorEmail: '',
     shiftsCsv: 'Morning Shift (09:00 - 11:30), Midday Shift (11:30 - 14:00)',
     teamsCsv: 'Registration Team:4, Packaging Team:6, Distribution Team:5',
     status: 'published' as OpportunityStatus,
@@ -390,7 +390,14 @@ export function AdminVolunteerPanel() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#EFECE4]">
-                {data.volunteers.map((v) => (
+                {data.volunteers.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} className="py-8 text-center text-[#5C6B62]">
+                      {isBn ? 'এখনো কোনো স্বেচ্ছাসেবক নিবন্ধন পাওয়া যায়নি।' : 'No volunteer registrations found yet.'}
+                    </td>
+                  </tr>
+                ) : (
+                  data.volunteers.map((v) => (
                   <tr key={v.id}>
                     <td className="py-3 px-3">
                       <p className="font-semibold text-[#1D2B24]">
@@ -435,7 +442,8 @@ export function AdminVolunteerPanel() {
                       )}
                     </td>
                   </tr>
-                ))}
+                ))
+                )}
               </tbody>
             </table>
           </div>
@@ -445,7 +453,12 @@ export function AdminVolunteerPanel() {
       {/* OPPORTUNITIES MANAGER */}
       {tab === 'opportunities' && data && (
         <div className="space-y-3">
-          {data.opportunities.map((o) => (
+          {data.opportunities.length === 0 ? (
+            <p className="bg-white border border-[#E6E2D8] rounded-2xl p-6 text-xs text-[#5C6B62]">
+              {isBn ? 'এখনো কোনো স্বেচ্ছাসেবক কার্যক্রম তৈরি করা হয়নি।' : 'No volunteer opportunities published yet.'}
+            </p>
+          ) : (
+          data.opportunities.map((o) => (
             <div
               key={o.id}
               className="bg-white border border-[#E6E2D8] rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3"
@@ -497,7 +510,8 @@ export function AdminVolunteerPanel() {
                 )}
               </div>
             </div>
-          ))}
+          ))
+          )}
         </div>
       )}
 

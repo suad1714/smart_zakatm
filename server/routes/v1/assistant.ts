@@ -1,10 +1,14 @@
-import { Router } from 'express';
+import crypto from 'node:crypto';
+import { Request, Response, Router } from 'express';
+import { serverConfig } from '../../config';
 import { AuthenticatedRequest } from '../../middleware/auth';
 import { createRateLimiter } from '../../middleware/rateLimit';
 import { getDb } from '../../db/sqlite/client';
 import { askZakatAssistant } from '../../services/zakat/aiService';
 
 const router = Router();
+const GUEST_COOKIE_NAME = 'sz_guest';
+const GUEST_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
 const aiLimiter = createRateLimiter({
   windowMs: 60 * 1000,
@@ -12,10 +16,70 @@ const aiLimiter = createRateLimiter({
   keyPrefix: 'ai_assistant',
 });
 
-function resolveSessionKey(req: AuthenticatedRequest): string {
+function signGuestId(guestId: string): string {
+  const sig = crypto
+    .createHmac('sha256', serverConfig.sessionSecret)
+    .update(guestId)
+    .digest('hex')
+    .slice(0, 32);
+  return `${guestId}.${sig}`;
+}
+
+function verifySignedGuestCookie(rawCookieValue: string | undefined): string | null {
+  if (!rawCookieValue) return null;
+  const dotIdx = rawCookieValue.indexOf('.');
+  if (dotIdx <= 0) return null;
+  const guestId = rawCookieValue.slice(0, dotIdx);
+  if (!/^[a-f0-9]{16,32}$/.test(guestId)) return null;
+  const expected = signGuestId(guestId);
+  const a = Buffer.from(rawCookieValue, 'utf8');
+  const b = Buffer.from(expected, 'utf8');
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+  return guestId;
+}
+
+function readGuestCookie(req: Request): string | undefined {
+  const header = req.headers.cookie;
+  if (!header) return undefined;
+  for (const part of header.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx === -1) continue;
+    const key = part.slice(0, idx).trim();
+    if (key === GUEST_COOKIE_NAME) {
+      try {
+        return decodeURIComponent(part.slice(idx + 1).trim());
+      } catch {
+        return part.slice(idx + 1).trim();
+      }
+    }
+  }
+  return undefined;
+}
+
+function setGuestCookie(req: Request, res: Response, guestId: string): void {
+  const https =
+    req.secure || req.headers['x-forwarded-proto'] === 'https' || serverConfig.nodeEnv === 'production';
+  res.cookie(GUEST_COOKIE_NAME, signGuestId(guestId), {
+    httpOnly: true,
+    sameSite: https ? 'none' : 'lax',
+    secure: https,
+    maxAge: GUEST_MAX_AGE_MS,
+    path: '/',
+  });
+}
+
+function resolveSessionKey(req: AuthenticatedRequest, res: Response, createIfMissing: boolean): string | null {
   if (req.user) return `user:${req.user.id}`;
-  const guestId = String(req.header('x-guest-session') || req.ip || 'guest-default').slice(0, 64);
-  return `guest:${guestId}`;
+  const existingGuestId = verifySignedGuestCookie(readGuestCookie(req));
+  if (existingGuestId) {
+    return `guest:${existingGuestId}`;
+  }
+  if (!createIfMissing) {
+    return null;
+  }
+  const freshId = crypto.randomBytes(12).toString('hex');
+  setGuestCookie(req, res, freshId);
+  return `guest:${freshId}`;
 }
 
 router.get('/knowledge', (req, res) => {
@@ -44,7 +108,12 @@ router.get('/knowledge', (req, res) => {
 });
 
 router.get('/conversations/latest', (req: AuthenticatedRequest, res) => {
-  const sessionKey = resolveSessionKey(req);
+  const sessionKey = resolveSessionKey(req, res, false);
+  if (!sessionKey) {
+    res.json({ conversationId: null, messages: [] });
+    return;
+  }
+
   const db = getDb();
   const conv = db
     .prepare(
@@ -77,15 +146,21 @@ router.get('/conversations/latest', (req: AuthenticatedRequest, res) => {
 });
 
 router.post('/ask', aiLimiter, async (req: AuthenticatedRequest, res) => {
-  const question = String(req.body?.question || '').trim();
+  const rawQuestion = typeof req.body?.question === 'string' ? req.body.question.trim() : '';
+  const question = rawQuestion.slice(0, 800);
   const language = req.body?.language === 'bn' ? 'bn' : 'en';
+
+  const rawNet = Number(req.body?.calculatorSummary?.netWealth);
+  const rawDue = Number(req.body?.calculatorSummary?.zakatDue);
   const calculatorSummary =
     req.body?.calculatorSummary &&
-    typeof req.body.calculatorSummary.netWealth === 'number' &&
-    typeof req.body.calculatorSummary.zakatDue === 'number'
+    Number.isFinite(rawNet) &&
+    Number.isFinite(rawDue) &&
+    rawNet >= 0 &&
+    rawDue >= 0
       ? {
-          netWealth: Math.round(req.body.calculatorSummary.netWealth),
-          zakatDue: Math.round(req.body.calculatorSummary.zakatDue),
+          netWealth: Math.min(100_000_000_000, Math.round(rawNet)),
+          zakatDue: Math.min(100_000_000_000, Math.round(rawDue)),
         }
       : null;
 
@@ -100,7 +175,7 @@ router.post('/ask', aiLimiter, async (req: AuthenticatedRequest, res) => {
   }
 
   const db = getDb();
-  const sessionKey = resolveSessionKey(req);
+  const sessionKey = resolveSessionKey(req, res, true)!;
   const now = new Date().toISOString();
 
   let conv = db
@@ -124,7 +199,7 @@ router.post('/ask', aiLimiter, async (req: AuthenticatedRequest, res) => {
       `INSERT INTO ai_messages (conversation_id, role, message_text, safety_flag, citations_json, escalate_to_scholar, created_at)
        VALUES (?, 'user', ?, NULL, '[]', 0, ?)`,
     )
-    .run(conv.id, question.slice(0, 800), now);
+    .run(conv.id, question, now);
 
   const aiReply = await askZakatAssistant({
     question,
@@ -155,7 +230,7 @@ router.post('/ask', aiLimiter, async (req: AuthenticatedRequest, res) => {
       id: Number(userMsgInsert.lastInsertRowid),
       conversationId: conv.id,
       role: 'user',
-      messageText: question.slice(0, 800),
+      messageText: question,
       safetyFlag: null,
       citations: [],
       escalateToScholar: false,
@@ -176,20 +251,24 @@ router.post('/ask', aiLimiter, async (req: AuthenticatedRequest, res) => {
 });
 
 router.post('/conversations/clear', (req: AuthenticatedRequest, res) => {
-  const sessionKey = resolveSessionKey(req);
-  const db = getDb();
-  db.prepare(`UPDATE ai_conversations SET status = 'cleared' WHERE user_or_session = ?`).run(
-    sessionKey,
-  );
+  const sessionKey = resolveSessionKey(req, res, false);
+  if (sessionKey) {
+    const db = getDb();
+    db.prepare(`UPDATE ai_conversations SET status = 'cleared' WHERE user_or_session = ?`).run(
+      sessionKey,
+    );
+  }
   res.json({ cleared: true });
 });
 
 router.delete('/conversations', (req: AuthenticatedRequest, res) => {
-  const sessionKey = resolveSessionKey(req);
-  const db = getDb();
-  db.prepare(`UPDATE ai_conversations SET status = 'cleared' WHERE user_or_session = ?`).run(
-    sessionKey,
-  );
+  const sessionKey = resolveSessionKey(req, res, false);
+  if (sessionKey) {
+    const db = getDb();
+    db.prepare(`UPDATE ai_conversations SET status = 'cleared' WHERE user_or_session = ?`).run(
+      sessionKey,
+    );
+  }
   res.json({ cleared: true });
 });
 

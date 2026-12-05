@@ -53,8 +53,15 @@ test('authService enforces unique email/phone (BR-2) and 5-failure lockout (BR-1
 });
 
 test('paymentAdapters enforce idempotency, signed webhook verification, and receipt issuance only on success', () => {
+  const donor = registerDonorAccount({
+    name: 'Payment Flow Donor',
+    email: 'payflow@example.com',
+    phone: '+8801811000101',
+    password: 'StrongPassword123!',
+  });
+
   const checkout = initiateDonationCheckout({
-    userId: 1,
+    userId: donor.id,
     type: 'zakat',
     amountBdt: 10000,
     anonymous: false,
@@ -72,7 +79,7 @@ test('paymentAdapters enforce idempotency, signed webhook verification, and rece
 
   // Duplicate submission returns existing transaction without creating a second one
   const dup = initiateDonationCheckout({
-    userId: 1,
+    userId: donor.id,
     type: 'zakat',
     amountBdt: 10000,
     anonymous: false,
@@ -96,7 +103,7 @@ test('paymentAdapters enforce idempotency, signed webhook verification, and rece
     donationId: checkout.donationId,
     providerReference: checkout.providerReference,
     outcome: 'succeeded',
-    actorUserId: 1,
+    actorUserId: donor.id,
   });
   assert.equal(confirmed.status, 'succeeded');
   assert.ok(confirmed.receiptRef?.startsWith('ZK-'));
@@ -107,10 +114,17 @@ test('paymentAdapters enforce idempotency, signed webhook verification, and rece
 });
 
 test('failed payment preserves no receipt and rejects invalid allocations', () => {
+  const donor = registerDonorAccount({
+    name: 'Retry Donor',
+    email: 'retrydonor@example.com',
+    phone: '+8801811000102',
+    password: 'StrongPassword123!',
+  });
+
   assert.throws(
     () =>
       initiateDonationCheckout({
-        userId: 1,
+        userId: donor.id,
         type: 'zakat',
         amountBdt: 5000,
         anonymous: false,
@@ -123,7 +137,7 @@ test('failed payment preserves no receipt and rejects invalid allocations', () =
   );
 
   const failedCheckout = initiateDonationCheckout({
-    userId: 1,
+    userId: donor.id,
     type: 'donation',
     amountBdt: 2000,
     anonymous: true,
@@ -151,8 +165,11 @@ test('failed payment preserves no receipt and rejects invalid allocations', () =
 
 test('admin accounts cannot initiate a donation checkout', () => {
   const db = getDb();
-  const admin = db.prepare(`SELECT id FROM users WHERE role = 'admin' LIMIT 1`).get() as { id: number };
-  assert.ok(admin?.id);
+  const admin = db.prepare(`SELECT id, email FROM users WHERE role = 'admin' LIMIT 1`).get() as {
+    id: number;
+    email: string;
+  };
+  assert.equal(admin?.email, 'manobshetuadmin@gmail.com');
 
   assert.throws(
     () =>
@@ -238,20 +255,47 @@ test('aiService resolves all fixed quick questions accurately in English and Ban
 });
 
 test('pdfService generates valid branded receipt and yearly statement PDFs with donor name and allocations', async () => {
-  const seeded = loadDonationById(1);
-  assert.ok(seeded);
-  assert.ok(seeded.allocations.length >= 1);
+  const donor = registerDonorAccount({
+    name: 'Pdf Statement Donor',
+    email: 'pdfdonor@example.com',
+    phone: '+8801811000103',
+    password: 'StrongPassword123!',
+  });
 
-  const receiptPdf = await generateReceiptPdf(seeded, 'Rahim Ahmed', {
-    phone: '+8801711000001',
-    email: 'rahim@example.com',
+  const checkout = initiateDonationCheckout({
+    userId: donor.id,
+    type: 'zakat',
+    amountBdt: 15000,
+    anonymous: false,
+    recurring: false,
+    paymentMethod: 'bkash',
+    idempotencyKey: 'pdf-test-donation-1',
+    allocations: [
+      { recipientId: 1, percent: 60 },
+      { recipientId: 2, percent: 40 },
+    ],
+  });
+  processVerifiedPaymentCallback({
+    donationId: checkout.donationId,
+    providerReference: checkout.providerReference,
+    outcome: 'succeeded',
+    actorUserId: donor.id,
+  });
+
+  const confirmed = loadDonationById(checkout.donationId);
+  assert.ok(confirmed);
+  assert.ok(confirmed.allocations.length >= 2);
+
+  const receiptPdf = await generateReceiptPdf(confirmed, donor.name, {
+    phone: donor.phone,
+    email: donor.email,
   });
   assert.equal(receiptPdf.subarray(0, 5).toString('utf8'), '%PDF-');
   assert.ok(receiptPdf.length > 2500);
 
-  const statementPdf = await generateYearlyZakatStatementPdf([seeded], 2026, 'Rahim Ahmed', {
-    phone: '+8801711000001',
-    email: 'rahim@example.com',
+  const statementPdf = await generateYearlyZakatStatementPdf([confirmed], 2026, donor.name, {
+    phone: donor.phone,
+    email: donor.email,
   });
   assert.equal(statementPdf.subarray(0, 5).toString('utf8'), '%PDF-');
   assert.ok(statementPdf.length > 2000);

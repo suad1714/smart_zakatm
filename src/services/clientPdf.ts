@@ -145,13 +145,13 @@ export function buildClientReceiptPdfBlob(
   c.rectFill(MARGIN, 121, CONTENT_W, 3, '#C8A96E');
   c.drawLogo(MARGIN + 18, 56, 42);
 
-  c.text(MARGIN + 72, 66, 'Smart Zakat', 17, '#FFFFFF', true);
+  c.text(MARGIN + 72, 66, 'Manobshetu', 17, '#FFFFFF', true);
   c.text(MARGIN + 72, 82, 'Transparent Zakat & Hospital Bill Stewardship', 9, '#EAF0EC', false);
   c.text(MARGIN + 72, 96, 'Dhaka, Bangladesh | Verified Stewardship Record', 8, '#C8A96E', false);
 
   c.text(MARGIN + CONTENT_W - 150, 62, 'DONATION RECEIPT', 12, '#FFFFFF', true);
   c.text(MARGIN + CONTENT_W - 150, 82, `#${receiptRef}`, 15, '#C8A96E', true);
-  c.text(MARGIN + CONTENT_W - 150, 100, donation.isSandbox ? 'SANDBOX RECORD' : 'VERIFIED PAYMENT', 8, '#EAF0EC', true);
+  c.text(MARGIN + CONTENT_W - 150, 100, 'VERIFIED PAYMENT', 8, '#EAF0EC', true);
 
   // Amount Highlight Card
   let y = 142;
@@ -257,7 +257,7 @@ export function buildClientReceiptPdfBlob(
 
   // Bottom bar
   c.line(MARGIN + 12, PAGE_H - 64, MARGIN + CONTENT_W - 12, PAGE_H - 64, '#E6E2D8', 0.8);
-  c.text(MARGIN + 12, PAGE_H - 46, `Smart Zakat | Receipt #${receiptRef}`, 8, '#5C6B62', false);
+  c.text(MARGIN + 12, PAGE_H - 46, `Manobshetu | Receipt #${receiptRef}`, 8, '#5C6B62', false);
   c.text(MARGIN + CONTENT_W - 160, PAGE_H - 46, 'Owner-Only Stewardship Copy', 8, '#5C6B62', false);
 
   return c.buildPdfBlob();
@@ -280,7 +280,7 @@ export function buildClientYearlyStatementPdfBlob(
   c.rectFill(MARGIN, 121, CONTENT_W, 3, '#C8A96E');
   c.drawLogo(MARGIN + 18, 56, 42);
 
-  c.text(MARGIN + 72, 66, 'Smart Zakat', 17, '#FFFFFF', true);
+  c.text(MARGIN + 72, 66, 'Manobshetu', 17, '#FFFFFF', true);
   c.text(MARGIN + 72, 82, 'Annual Verified Zakat Stewardship Summary', 9, '#EAF0EC', false);
   c.text(MARGIN + 72, 96, 'Dhaka, Bangladesh | Zakat-Only Statement', 8, '#C8A96E', false);
 

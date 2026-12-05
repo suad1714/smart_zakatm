@@ -21,32 +21,37 @@ const memStorage = new Map<string, string>();
 
 import { generateStaticPdfBlob, handleStaticApiRequest } from './staticFallback';
 
-test('staticFallback supports full donor, payment, PDF, planner, assistant, and admin flows', async () => {
+test('staticFallback starts clean with zero demo totals and supports donor, payment, PDF, planner, and AI flows', async () => {
   memStorage.clear();
 
-  // 1. Public impact & config
+  // 1. Public impact starts cleanly at 0 donated (no fabricated demo data)
   const impact = handleStaticApiRequest<{ impact: { totalDonatedBdt: number } }>(
     '/api/v1/public/impact',
     { method: 'GET' },
     null,
     'g_test',
   );
-  assert.equal(impact.impact.totalDonatedBdt, 87500);
+  assert.equal(impact.impact.totalDonatedBdt, 0);
 
-  // 2. Donor login
-  const loginRes = handleStaticApiRequest<{ user: { role: string }; sessionToken: string }>(
-    '/api/v1/auth/login',
+  // 2. Register a fresh donor
+  const regRes = handleStaticApiRequest<{ user: { role: string }; sessionToken: string }>(
+    '/api/v1/auth/register',
     {
       method: 'POST',
-      body: JSON.stringify({ identifier: 'rahim@example.com', password: 'DonorPass123!' }),
+      body: JSON.stringify({
+        name: 'Tariq Ahmed',
+        email: 'tariq@example.com',
+        phone: '+8801812345678',
+        password: 'DonorPass123!',
+      }),
     },
     null,
     'g_test',
   );
-  assert.equal(loginRes.user.role, 'donor');
-  const donorToken = loginRes.sessionToken;
+  assert.equal(regRes.user.role, 'donor');
+  const donorToken = regRes.sessionToken;
 
-  // 3. Checkout + sandbox confirmation
+  // 3. Checkout + confirmation
   const checkoutRes = handleStaticApiRequest<{
     donationId: number;
     providerReference: string;
@@ -88,6 +93,14 @@ test('staticFallback supports full donor, payment, PDF, planner, assistant, and 
   assert.equal(confirmRes.status, 'succeeded');
   assert.ok(confirmRes.receiptRef.startsWith('ZK-'));
 
+  const updatedImpact = handleStaticApiRequest<{ impact: { totalDonatedBdt: number } }>(
+    '/api/v1/public/impact',
+    { method: 'GET' },
+    null,
+    'g_test',
+  );
+  assert.equal(updatedImpact.impact.totalDonatedBdt, 10000);
+
   // 4. Client PDF receipt & statement generation
   const receiptBlob = generateStaticPdfBlob(
     `/api/v1/donor/donations/${checkoutRes.donationId}/pdf`,
@@ -95,7 +108,7 @@ test('staticFallback supports full donor, payment, PDF, planner, assistant, and 
   );
   const receiptPdfText = await receiptBlob.text();
   assert.ok(receiptPdfText.startsWith('%PDF-1.4'));
-  assert.ok(receiptPdfText.includes('Rahim Ahmed'));
+  assert.ok(receiptPdfText.includes('Tariq Ahmed'));
   assert.ok(receiptPdfText.includes('WHERE YOUR MONEY WENT'));
   assert.ok(receiptPdfText.includes('%%EOF'));
 
@@ -123,22 +136,15 @@ test('staticFallback supports full donor, payment, PDF, planner, assistant, and 
   );
   assert.equal(plannerRes.plan.year, 2027);
 
-  // 6. Admin login & config update
-  const adminLogin = handleStaticApiRequest<{ user: { role: string }; sessionToken: string }>(
-    '/api/v1/auth/login',
-    {
-      method: 'POST',
-      body: JSON.stringify({ identifier: 'admin@smartzakat.org', password: 'AdminPass123!' }),
-    },
-    null,
-    'g_test',
+  // 6. Admin route enforces RBAC against donor accounts
+  assert.throws(
+    () =>
+      handleStaticApiRequest(
+        '/api/v1/admin/overview',
+        { method: 'GET' },
+        donorToken,
+        'g_test',
+      ),
+    (err: unknown) => (err as { status?: number })?.status === 403,
   );
-  assert.equal(adminLogin.user.role, 'admin');
-  const overview = handleStaticApiRequest<{ metrics: { pendingVerification: number } }>(
-    '/api/v1/admin/overview',
-    { method: 'GET' },
-    adminLogin.sessionToken,
-    'g_test',
-  );
-  assert.equal(overview.metrics.pendingVerification, 3);
 });

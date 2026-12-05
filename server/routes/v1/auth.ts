@@ -17,13 +17,14 @@ import {
   authenticateWithPassword,
   AuthError,
   changeUserPassword,
+  claimInitialAdminAccount,
   issueOtpCode,
   registerDonorAccount,
   resetPasswordWithOtp,
   updateUserProfile,
   verifyOtpLogin,
 } from '../../services/auth/authService';
-import { getDb } from '../../db/sqlite/client';
+import { getAdminEmail, getDb, isAdminSetupPending } from '../../db/sqlite/client';
 import { adminAuth } from '../../lib/firebaseAdmin.ts';
 import { isCloudSqlConfigured } from '../../db/cloud/client.ts';
 import { getOrCreateUser } from '../../db/cloud/users.ts';
@@ -36,11 +37,64 @@ const authLimiter = createRateLimiter({
   keyPrefix: 'auth',
 });
 
+const loginLimiter = createRateLimiter({
+  windowMs: 60 * 1000,
+  maxRequests: 15,
+  keyPrefix: 'auth_login',
+});
+
+const registerLimiter = createRateLimiter({
+  windowMs: 5 * 60 * 1000,
+  maxRequests: 12,
+  keyPrefix: 'auth_register',
+});
+
+const otpSendLimiter = createRateLimiter({
+  windowMs: 5 * 60 * 1000,
+  maxRequests: 6,
+  keyPrefix: 'auth_otp_send',
+});
+
+const otpVerifyLimiter = createRateLimiter({
+  windowMs: 5 * 60 * 1000,
+  maxRequests: 12,
+  keyPrefix: 'auth_otp_verify',
+});
+
 router.get('/me', (req: AuthenticatedRequest, res) => {
   res.json({ user: req.user ?? null });
 });
 
-router.post('/register', authLimiter, (req, res) => {
+router.get('/admin-setup-status', (_req, res) => {
+  const needsClaim = isAdminSetupPending();
+  res.json({
+    needsClaim,
+    adminEmail: needsClaim ? getAdminEmail() : null,
+  });
+});
+
+router.post('/admin-claim', registerLimiter, (req, res) => {
+  try {
+    const { password } = req.body ?? {};
+    const user = claimInitialAdminAccount(
+      String(password || ''),
+      req.ip || req.socket.remoteAddress || 'unknown',
+    );
+    const token = createSession(user.id);
+    setSessionCookie(req, res, token);
+    res.status(201).json({
+      user: { ...user, capabilities: getUserCapabilities(user.id, user.role) },
+    });
+  } catch (err) {
+    if (err instanceof AuthError) {
+      res.status(err.statusCode).json({ error: { code: err.code, message: err.message } });
+      return;
+    }
+    res.status(500).json({ error: { code: 'SERVER_ERROR', message: 'Unable to complete administrator setup.' } });
+  }
+});
+
+router.post('/register', registerLimiter, (req, res) => {
   try {
     const { name, email, phone, password, preferredLanguage } = req.body ?? {};
     const user = registerDonorAccount({
@@ -54,7 +108,6 @@ router.post('/register', authLimiter, (req, res) => {
     setSessionCookie(req, res, token);
     res.status(201).json({
       user: { ...user, capabilities: getUserCapabilities(user.id, user.role) },
-      sessionToken: token,
     });
   } catch (err) {
     if (err instanceof AuthError) {
@@ -65,7 +118,7 @@ router.post('/register', authLimiter, (req, res) => {
   }
 });
 
-router.post('/login', authLimiter, (req, res) => {
+router.post('/login', loginLimiter, (req, res) => {
   try {
     const { identifier, password } = req.body ?? {};
     const user = authenticateWithPassword(
@@ -77,7 +130,6 @@ router.post('/login', authLimiter, (req, res) => {
     setSessionCookie(req, res, token);
     res.json({
       user: { ...user, capabilities: getUserCapabilities(user.id, user.role) },
-      sessionToken: token,
     });
   } catch (err) {
     if (err instanceof AuthError) {
@@ -105,7 +157,7 @@ router.post('/google', authLimiter, async (req, res) => {
 
     const decoded = await adminAuth.verifyIdToken(idToken);
     const email = (decoded.email || `${decoded.uid}@users.manobshetu.local`).trim().toLowerCase();
-    const displayName = (decoded.name || email.split('@')[0] || 'Manobshetu Member').trim();
+    const displayName = (decoded.name || email.split('@')[0] || 'Manobshetu Member').trim().slice(0, 100);
 
     if (isCloudSqlConfigured()) {
       await getOrCreateUser(decoded.uid, email, displayName);
@@ -155,10 +207,9 @@ router.post('/google', authLimiter, async (req, res) => {
         preferredLanguage: String(row.preferred_language) as 'en' | 'bn',
         createdAt: String(row.created_at),
       },
-      sessionToken: token,
     });
   } catch (err) {
-    console.error('Google Sign-In verification failed:', err);
+    console.warn('Google Sign-In verification failed:', err instanceof Error ? err.message : 'Invalid token');
     res.status(401).json({
       error: {
         code: 'GOOGLE_AUTH_FAILED',
@@ -168,7 +219,7 @@ router.post('/google', authLimiter, async (req, res) => {
   }
 });
 
-router.post('/otp/send', authLimiter, (req, res) => {
+router.post('/otp/send', otpSendLimiter, (req, res) => {
   try {
     const { phone } = req.body ?? {};
     const otp = issueOtpCode(String(phone || ''), 'login');
@@ -190,7 +241,7 @@ router.post('/otp/send', authLimiter, (req, res) => {
   }
 });
 
-router.post('/otp/verify', authLimiter, (req, res) => {
+router.post('/otp/verify', otpVerifyLimiter, (req, res) => {
   try {
     const { phone, code } = req.body ?? {};
     const user = verifyOtpLogin(String(phone || ''), String(code || ''));
@@ -198,7 +249,6 @@ router.post('/otp/verify', authLimiter, (req, res) => {
     setSessionCookie(req, res, token);
     res.json({
       user: { ...user, capabilities: getUserCapabilities(user.id, user.role) },
-      sessionToken: token,
     });
   } catch (err) {
     if (err instanceof AuthError) {
@@ -209,7 +259,7 @@ router.post('/otp/verify', authLimiter, (req, res) => {
   }
 });
 
-router.post('/password/reset-request', authLimiter, (req, res) => {
+router.post('/password/reset-request', otpSendLimiter, (req, res) => {
   try {
     const { contact } = req.body ?? {};
     const otp = issueOtpCode(String(contact || ''), 'reset');
@@ -231,7 +281,7 @@ router.post('/password/reset-request', authLimiter, (req, res) => {
   }
 });
 
-router.post('/password/reset-confirm', authLimiter, (req, res) => {
+router.post('/password/reset-confirm', otpVerifyLimiter, (req, res) => {
   try {
     const { contact, code, newPassword } = req.body ?? {};
     resetPasswordWithOtp(String(contact || ''), String(code || ''), String(newPassword || ''));

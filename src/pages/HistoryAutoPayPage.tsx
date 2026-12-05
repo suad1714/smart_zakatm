@@ -99,27 +99,6 @@ export function HistoryAutoPayPage() {
     setManageOpen(false);
   };
 
-  const handleSimulateNotice = async () => {
-    if (!activePlan) return;
-    const res = await apiRequest<{ noticeMessage: string }>(
-      `/api/v1/autopay/${activePlan.id}/simulate-notice`,
-      { method: 'POST' },
-    );
-    setNoticeText(res.noticeMessage);
-    await loadData();
-  };
-
-  const handleSimulateFailure = async () => {
-    if (!activePlan) return;
-    setError(null);
-    try {
-      await apiRequest(`/api/v1/autopay/${activePlan.id}/simulate-failure`, { method: 'POST' });
-      await loadData();
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Max retries reached.');
-    }
-  };
-
   if (!user) return null;
   if (user.role !== 'donor') return <DonorAccountNotice redirectPath="/history" />;
 
@@ -219,7 +198,7 @@ export function HistoryAutoPayPage() {
             onClick={() =>
               downloadAuthenticatedPdf(
                 `/api/v1/donor/statements/yearly/${currentYear}/pdf`,
-                `SmartZakat-Statement-${currentYear}.pdf`,
+                `Manobshetu-Statement-${currentYear}.pdf`,
               ).catch(() => setError('Unable to download yearly statement PDF.'))
             }
             className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#EAF0EC] text-[#1D2B24] text-xs font-semibold hover:bg-[#DCE5DE] cursor-pointer"
@@ -365,23 +344,6 @@ export function HistoryAutoPayPage() {
                   <option value="annual">Annual</option>
                 </select>
               </div>
-            </div>
-
-            <div className="flex flex-wrap gap-2 pt-1">
-              <button
-                type="button"
-                onClick={handleSimulateNotice}
-                className="text-xs px-3 py-1.5 rounded-lg border border-[#DDD8CC] bg-[#FAF8F4] text-[#43524A] cursor-pointer"
-              >
-                Send 3-day advance notice
-              </button>
-              <button
-                type="button"
-                onClick={handleSimulateFailure}
-                className="text-xs px-3 py-1.5 rounded-lg border border-[#DDD8CC] bg-[#FAF8F4] text-[#43524A] cursor-pointer"
-              >
-                Test retry limit ({activePlan.failedAttempts}/{activePlan.maxRetries})
-              </button>
             </div>
 
             <div className="flex gap-3 pt-2">

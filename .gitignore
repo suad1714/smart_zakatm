@@ -4,6 +4,7 @@ dist/
 coverage/
 .data/
 data/
+backups/
 .DS_Store
 *.log
 .env*

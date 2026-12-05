@@ -63,8 +63,8 @@ export async function saveZakatCalculationToCloudSql(
 
     return inserted[0];
   } catch (error) {
-    console.error('Database query failed in saveZakatCalculationToCloudSql:', error);
-    throw new Error('Database query failed. Please try again later.', { cause: error });
+    console.error('Database query failed in saveZakatCalculationToCloudSql:', error instanceof Error ? error.message : 'Unknown error');
+    throw new Error('Database query failed. Please try again later.');
   }
 }
 
@@ -93,8 +93,8 @@ export async function listUserZakatCalculationsFromCloudSql(uid: string) {
       .orderBy(desc(zakatCalculations.createdAt), desc(zakatCalculations.id))
       .limit(50);
   } catch (error) {
-    console.error('Database query failed in listUserZakatCalculationsFromCloudSql:', error);
-    throw new Error('Database query failed. Please try again later.', { cause: error });
+    console.error('Database query failed in listUserZakatCalculationsFromCloudSql:', error instanceof Error ? error.message : 'Unknown error');
+    throw new Error('Database query failed. Please try again later.');
   }
 }
 
@@ -124,8 +124,8 @@ export async function recordDonationToCloudSql(
 
     return inserted[0];
   } catch (error) {
-    console.error('Database query failed in recordDonationToCloudSql:', error);
-    throw new Error('Database query failed. Please try again later.', { cause: error });
+    console.error('Database query failed in recordDonationToCloudSql:', error instanceof Error ? error.message : 'Unknown error');
+    throw new Error('Database query failed. Please try again later.');
   }
 }
 
@@ -150,8 +150,8 @@ export async function listUserDonationsFromCloudSql(uid: string) {
       .orderBy(desc(donations.createdAt), desc(donations.id))
       .limit(100);
   } catch (error) {
-    console.error('Database query failed in listUserDonationsFromCloudSql:', error);
-    throw new Error('Database query failed. Please try again later.', { cause: error });
+    console.error('Database query failed in listUserDonationsFromCloudSql:', error instanceof Error ? error.message : 'Unknown error');
+    throw new Error('Database query failed. Please try again later.');
   }
 }
 
@@ -198,7 +198,7 @@ export async function getUserCloudProfileBundle(uid: string) {
       bloodDonorProfile: bloodRows[0] ?? null,
     };
   } catch (error) {
-    console.error('Database query failed in getUserCloudProfileBundle:', error);
-    throw new Error('Database query failed. Please try again later.', { cause: error });
+    console.error('Database query failed in getUserCloudProfileBundle:', error instanceof Error ? error.message : 'Unknown error');
+    throw new Error('Database query failed. Please try again later.');
   }
 }

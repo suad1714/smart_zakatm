@@ -4,6 +4,7 @@ import { logAuditEvent } from '../auth/auditService';
 import { createNotification } from './notificationService';
 import { CapabilityRole, UserRole } from '../../../src/domain/types';
 import { computeHoursBetween } from '../../../src/domain/volunteer';
+import { isSafeWebUrl } from '../../lib/validation';
 
 export class OperationsServiceError extends Error {
   constructor(
@@ -753,6 +754,10 @@ export function createHospital(
   if (name.length < 3 || !district || !address || !contactPhone) {
     throw new OperationsServiceError('INVALID_HOSPITAL', 'Hospital name, district, address, and contact phone are required.', 400);
   }
+  const website = String(input.website ?? '').trim();
+  if (website && !isSafeWebUrl(website, { allowRelativePath: false })) {
+    throw new OperationsServiceError('INVALID_URL', 'Hospital website must be a valid http(s) URL.', 400);
+  }
   const db = getDb();
   const dup = db.prepare(`SELECT id FROM hospitals WHERE LOWER(name) = LOWER(?)`).get(name);
   if (dup) {
@@ -773,7 +778,7 @@ export function createHospital(
       String(input.upazila ?? '').trim(),
       address,
       contactPhone,
-      String(input.website ?? '').trim(),
+      website,
       input.hasBloodBank !== false ? 1 : 0,
       String(input.bloodBankNotes ?? '').trim(),
       now,
